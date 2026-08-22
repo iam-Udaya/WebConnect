@@ -1,0 +1,27 @@
+const express = require('express');
+const router = express.Router();
+const {
+  getRooms,
+  createRoom,
+  verifyRoomPassword,
+  getRoomMessages,
+  updateMessage,
+  deleteMessage,
+  reactToMessage,
+  uploadFile,
+  searchMessages,
+} = require('../controllers/roomController');
+const { protect } = require('../middleware/authMiddleware');
+const upload = require('../middleware/uploadMiddleware');
+
+router.get('/', protect, getRooms);
+router.post('/', protect, createRoom);
+router.post('/:id/verify', protect, verifyRoomPassword);
+router.get('/:id/messages/search', protect, searchMessages);
+router.get('/:id/messages', protect, getRoomMessages);
+router.put('/messages/:messageId', protect, updateMessage);
+router.delete('/messages/:messageId', protect, deleteMessage);
+router.post('/messages/:messageId/react', protect, reactToMessage);
+router.post('/upload', protect, upload.single('file'), uploadFile);
+
+module.exports = router;

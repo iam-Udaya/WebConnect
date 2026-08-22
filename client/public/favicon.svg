@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="fav-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stopColor="#0f172a" />
+      <stop offset="100%" stopColor="#1e1b4b" />
+    </linearGradient>
+
+    <linearGradient id="fav-main" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stopColor="#6366f1" />
+      <stop offset="50%" stopColor="#3b82f6" />
+      <stop offset="100%" stopColor="#10b981" />
+    </linearGradient>
+
+    <linearGradient id="fav-accent" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stopColor="#34d399" />
+      <stop offset="100%" stopColor="#818cf8" />
+    </linearGradient>
+  </defs>
+
+  {/* Background Badge */}
+  <rect width="100" height="100" rx="26" fill="url(#fav-bg)" />
+  <rect width="96" height="96" x="2" y="2" rx="24" stroke="#334155" stroke-width="2" />
+
+  {/* 'W' stroke */}
+  <path
+    d="M 18 28 L 32 72 L 48 40 L 60 72 L 72 40"
+    stroke="url(#fav-main)"
+    stroke-width="11"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  {/* 'C' arc */}
+  <path
+    d="M 82 32 C 68 16, 42 18, 42 42 C 42 66, 68 70, 82 56"
+    stroke="url(#fav-accent)"
+    stroke-width="9"
+    stroke-linecap="round"
+    opacity="0.9"
+  />
+
+  {/* Connection Dots */}
+  <circle cx="18" cy="28" r="5" fill="#818cf8" />
+  <circle cx="72" cy="40" r="5" fill="#34d399" />
+  <circle cx="82" cy="32" r="4.5" fill="#10b981" />
+  <circle cx="82" cy="56" r="4.5" fill="#6366f1" />
+</svg>
