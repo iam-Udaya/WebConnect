@@ -183,8 +183,9 @@ export default function MessageInput({
         const formData = new FormData();
         formData.append('file', audioFile);
 
+        // The server returns an upload id; the message references it, never a URL.
         const { data } = await api.post('/rooms/upload', formData);
-        onSend('', data.fileUrl, data.fileName, 'audio/webm');
+        onSend('', data);
       } catch (err) {
         alert('Voice note upload failed: ' + (err.response?.data?.message || err.message));
       } finally {
@@ -213,7 +214,7 @@ export default function MessageInput({
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     if (onStopTyping) onStopTyping();
 
-    let uploadedFileData = { fileUrl: '', fileName: '', fileType: '' };
+    let uploaded = null;
 
     if (selectedFile) {
       setUploading(true);
@@ -221,7 +222,7 @@ export default function MessageInput({
         const formData = new FormData();
         formData.append('file', selectedFile);
         const { data } = await api.post('/rooms/upload', formData);
-        uploadedFileData = data;
+        uploaded = data;
       } catch (err) {
         alert('File upload failed: ' + (err.response?.data?.message || err.message));
         setUploading(false);
@@ -231,7 +232,7 @@ export default function MessageInput({
       }
     }
 
-    onSend(trimmed, uploadedFileData.fileUrl, uploadedFileData.fileName, uploadedFileData.fileType);
+    onSend(trimmed, uploaded);
 
     setMessage('');
     setMentionQuery(null);

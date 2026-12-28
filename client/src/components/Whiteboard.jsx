@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { getSocket } from '../socket';
+import { useAuth } from '../context/AuthContext';
 import './Whiteboard.css';
 
 // ── Color palette ───────────────────────────────────────────
@@ -145,7 +146,9 @@ function renderStroke(ctx, stroke) {
 // Whiteboard Component
 // ═════════════════════════════════════════════════════════════
 
-export default function Whiteboard({ roomId }) {
+// canClear: only the room creator may wipe the board (the server enforces this too).
+export default function Whiteboard({ roomId, canClear = false }) {
+  const { user } = useAuth();
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
 
@@ -178,16 +181,8 @@ export default function Whiteboard({ roomId }) {
     setTimeout(() => setToast(null), 2000);
   }, []);
 
-  const getCurrentUserId = useCallback(() => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return 'unknown';
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      return payload.id || 'unknown';
-    } catch {
-      return 'unknown';
-    }
-  }, []);
+  // Must match the id the server stamps on strokes (it rejects ids not prefixed with it).
+  const getCurrentUserId = useCallback(() => user?._id || 'unknown', [user?._id]);
 
   // ── Redraw everything ─────────────────────────────────
   const redrawCanvas = useCallback(() => {
@@ -709,9 +704,11 @@ export default function Whiteboard({ roomId }) {
 
         <div className="wb-toolbar-divider" />
 
-        <button className="wb-tool-btn danger" onClick={() => setShowClearConfirm(true)} title="Clear board">
-          {Icons.trash}
-        </button>
+        {canClear && (
+          <button className="wb-tool-btn danger" onClick={() => setShowClearConfirm(true)} title="Clear board">
+            {Icons.trash}
+          </button>
+        )}
         <button className="wb-tool-btn" onClick={handleExport} title="Export as PNG">
           {Icons.download}
         </button>

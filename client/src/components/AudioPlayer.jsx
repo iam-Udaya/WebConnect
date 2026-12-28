@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 
-export default function AudioPlayer({ src, fileName }) {
+export default function AudioPlayer({ src, fileName, onError }) {
   const audioRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -69,7 +69,7 @@ export default function AudioPlayer({ src, fileName }) {
 
   return (
     <div className="flex flex-col gap-1.5 p-2.5 bg-slate-900/80 border border-slate-700/60 rounded-xl min-w-[240px] max-w-[320px]">
-      <audio ref={audioRef} src={src} preload="metadata" />
+      <audio ref={audioRef} src={src} preload="metadata" onError={onError} />
 
       <div className="flex items-center gap-2.5">
         {/* Play/Pause Button */}

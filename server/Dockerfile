@@ -1,22 +1,23 @@
-FROM node:20-alpine
+FROM node:24-alpine
+
+ENV NODE_ENV=production \
+    PORT=5000
 
 WORKDIR /app
 
-# Copy package descriptors
+# Install production dependencies only (lockfile-exact)
 COPY package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 
-# Install production dependencies
-RUN npm ci --omit=dev
+# Copy application source (.dockerignore keeps .env, uploads and tests out)
+COPY --chown=node:node . .
 
-# Copy application source
-COPY . .
+# Writable uploads directory owned by the unprivileged user
+RUN mkdir -p uploads && chown -R node:node uploads
 
-# Create uploads directory if not present
-RUN mkdir -p uploads
+# Never run the server as root
+USER node
 
 EXPOSE 5000
-
-ENV NODE_ENV=production
-ENV PORT=5000
 
 CMD ["node", "server.js"]

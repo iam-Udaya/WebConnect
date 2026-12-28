@@ -20,7 +20,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', form);
-      login({ _id: data._id, username: data.username, email: data.email }, data.token);
+      login(data, data.accessToken);
       navigate('/lobby');
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Login failed');

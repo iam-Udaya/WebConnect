@@ -20,7 +20,7 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/register', form);
-      login({ _id: data._id, username: data.username, email: data.email }, data.token);
+      login(data, data.accessToken);
       navigate('/lobby');
     } catch (err) {
       setError(
@@ -58,6 +58,10 @@ export default function RegisterPage() {
                 onChange={handleChange}
                 required
                 minLength={3}
+                maxLength={32}
+                pattern="[a-zA-Z0-9_.\-]{3,32}"
+                title="3-32 characters: letters, numbers, dot, dash or underscore"
+                autoComplete="username"
                 placeholder="your_username"
                 className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
               />
@@ -82,8 +86,10 @@ export default function RegisterPage() {
                 value={form.password}
                 onChange={handleChange}
                 required
-                minLength={6}
-                placeholder="Min. 6 characters"
+                minLength={8}
+                maxLength={72}
+                autoComplete="new-password"
+                placeholder="Min. 8 characters"
                 className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
               />
             </div>

@@ -270,9 +270,12 @@ export default function RoomManageModal({
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Minimum 3 characters"
+                        placeholder="Minimum 8 characters"
                         className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
+                      <p className="mt-1 text-[11px] text-amber-300/80">
+                        Setting a new password removes every member except you. They must enter the new password to rejoin.
+                      </p>
                     </div>
                   )}
 
@@ -288,16 +291,19 @@ export default function RoomManageModal({
 
               {/* Leave & Delete Actions */}
               <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onLeaveRoom) onLeaveRoom();
-                    onClose();
-                  }}
-                  className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-                >
-                  Leave Room
-                </button>
+                {/* The creator cannot leave (the server refuses); they can delete the room instead. */}
+                {!isCreator && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onLeaveRoom) onLeaveRoom();
+                      onClose();
+                    }}
+                    className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
+                  >
+                    Leave Room
+                  </button>
+                )}
 
                 {isCreator && (
                   !confirmDelete ? (

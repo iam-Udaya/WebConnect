@@ -24,8 +24,8 @@ export default function Navbar({ roomName, onToggleSidebar }) {
     setSoundEnabled(next);
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login');
   };
 

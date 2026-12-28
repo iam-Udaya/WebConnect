@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import api from '../api/axios';
 
 export default function LobbyPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -22,6 +23,21 @@ export default function LobbyPage() {
     fetchRooms();
   }, []);
 
+  // Redirected here because the server refused a private room: open its password prompt.
+  const lockedRoomId = location.state?.lockedRoomId;
+  const accessNotice = location.state?.accessNotice;
+  useEffect(() => {
+    if (!lockedRoomId || rooms.length === 0) return;
+    const locked = rooms.find((r) => r._id === lockedRoomId);
+    if (locked && locked.isPrivate && !locked.hasAccess) {
+      setSelectedPrivateRoom(locked);
+      setJoinPassword('');
+      setJoinError(accessNotice || '');
+    }
+    // Consume the redirect state so a refresh does not reopen the prompt.
+    navigate('/lobby', { replace: true, state: null });
+  }, [lockedRoomId, accessNotice, rooms, navigate]);
+
   const fetchRooms = async () => {
     try {
       const { data } = await api.get('/rooms');
@@ -37,20 +53,14 @@ export default function LobbyPage() {
     e.preventDefault();
     setError('');
 
-    if (form.isPrivate && (!form.password || form.password.trim().length < 3)) {
-      return setError('Private rooms require a password of at least 3 characters');
+    if (form.isPrivate && (!form.password || form.password.trim().length < 8)) {
+      return setError('Private rooms require a password of at least 8 characters');
     }
 
     setCreating(true);
     try {
       const { data } = await api.post('/rooms', form);
       setRooms((prev) => [data, ...prev]);
-
-      // Auto unlock room for creator
-      if (data.isPrivate) {
-        const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, data._id]));
-      }
 
       setForm({ name: '', description: '', isPrivate: false, password: '' });
       setShowForm(false);
@@ -63,8 +73,8 @@ export default function LobbyPage() {
   };
 
   const handleRoomClick = (room) => {
-    const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-    if (room.isPrivate && !unlocked.includes(room._id)) {
+    // Access is decided by the server (room.hasAccess); this only picks the UI path.
+    if (room.isPrivate && !room.hasAccess) {
       setSelectedPrivateRoom(room);
       setJoinPassword('');
       setJoinError('');
@@ -82,13 +92,8 @@ export default function LobbyPage() {
     try {
       await api.post(`/rooms/${selectedPrivateRoom._id}/verify`, { password: joinPassword });
 
-      // Save unlocked state in session
-      const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-      if (!unlocked.includes(selectedPrivateRoom._id)) {
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, selectedPrivateRoom._id]));
-      }
-
-      const targetRoom = selectedPrivateRoom;
+      const targetRoom = { ...selectedPrivateRoom, hasAccess: true };
+      setRooms((prev) => prev.map((r) => (r._id === targetRoom._id ? targetRoom : r)));
       setSelectedPrivateRoom(null);
       navigate(`/chat/${targetRoom._id}`, { state: { room: targetRoom } });
     } catch (err) {
@@ -176,7 +181,7 @@ export default function LobbyPage() {
                     value={form.password}
                     onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
                     required={form.isPrivate}
-                    minLength={3}
+                    minLength={8}
                     placeholder="Set a password for members to join"
                     className="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
                   />

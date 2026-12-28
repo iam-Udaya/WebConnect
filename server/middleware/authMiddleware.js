@@ -1,27 +1,29 @@
-const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const { authenticateAccessToken, verifyAccessToken } = require('../utils/tokens');
 
+/** Kept for callers that only need the signature check. */
+const verifyToken = (token) => verifyAccessToken(token);
+
+/**
+ * Requires a valid access token for a live session. Sets req.user and req.session
+ * (the login session, not express-session).
+ */
 const protect = async (req, res, next) => {
-  let token;
-
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    try {
-      token = req.headers.authorization.split(' ')[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      req.user = await User.findById(decoded.id).select('-password');
-      if (!req.user) {
-        return res.status(401).json({ message: 'Not authorized, user not found' });
-      }
-      return next();
-    } catch (error) {
-      return res.status(401).json({ message: 'Not authorized, token failed' });
-    }
+  const header = req.headers.authorization;
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) {
+    return res.status(401).json({ message: 'Not authorized, no token' });
   }
 
-  return res.status(401).json({ message: 'Not authorized, no token' });
+  try {
+    const auth = await authenticateAccessToken(header.slice(7));
+    if (!auth) {
+      return res.status(401).json({ message: 'Not authorized, token failed' });
+    }
+    req.user = auth.user;
+    req.authSession = auth.session;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 };
 
-module.exports = { protect };
+module.exports = { protect, verifyToken };

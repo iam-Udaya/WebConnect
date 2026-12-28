@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import Avatar from './Avatar';
-import AudioPlayer from './AudioPlayer';
+import MessageAttachment from './MessageAttachment';
 import { formatAndSanitizeMessage, handleFormattedMessageClick } from '../utils/sanitize';
 import api from '../api/axios';
 import { getSocket } from '../socket';
+import { replyTarget } from '../utils/threads';
 
-export default function ThreadPanel({ parentMessage, onClose, onReplySent, currentUser }) {
+export default function ThreadPanel({ parentMessage, onClose, onSendFailed, currentUser }) {
   const [replies, setReplies] = useState([]);
   const [replyText, setReplyText] = useState('');
   const [loading, setLoading] = useState(true);
@@ -29,7 +30,7 @@ export default function ThreadPanel({ parentMessage, onClose, onReplySent, curre
 
     const handleNewReply = ({ parentMessageId, reply }) => {
       if (parentMessageId === parentMessage._id) {
-        setReplies((prev) => [...prev, reply]);
+        setReplies((prev) => (prev.some((r) => r._id === reply._id) ? prev : [...prev, reply]));
       }
     };
 
@@ -48,39 +49,31 @@ export default function ThreadPanel({ parentMessage, onClose, onReplySent, curre
     const trimmed = replyText.trim();
     if (!trimmed || sending) return;
 
-    setSending(true);
     const socket = getSocket();
-
-    if (socket) {
-      if (parentMessage.room) {
-        socket.emit('send_message', {
-          roomId: parentMessage.room,
-          content: trimmed,
-          parentMessageId: parentMessage._id,
-        });
-      } else if (parentMessage.recipient) {
-        socket.emit('send_direct_message', {
-          recipientId: parentMessage.recipient._id || parentMessage.recipient,
-          content: trimmed,
-          parentMessageId: parentMessage._id,
-        });
-      }
+    const target = replyTarget(parentMessage, currentUser?._id);
+    if (!socket || !target) {
+      onSendFailed?.('Reply not sent.');
+      return;
     }
 
-    if (onReplySent) onReplySent(parentMessage._id);
-    setReplyText('');
-    setSending(false);
+    setSending(true);
+    const event = target.roomId ? 'send_message' : 'send_direct_message';
+    // The reply count and the reply itself arrive via `message_reply_added` (no local +1).
+    socket.timeout(8000).emit(event, { ...target, content: trimmed, parentMessageId: parentMessage._id }, (err, res) => {
+      setSending(false);
+      if (err) {
+        onSendFailed?.('Reply not sent. Check your connection and try again.');
+      } else if (res && res.ok === false) {
+        onSendFailed?.(res.error || 'Reply not sent.');
+      } else {
+        setReplyText('');
+      }
+    });
   };
 
   const formatTime = (dateString) => {
     const date = new Date(dateString);
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
-
-  const isAudioFile = (msg) => {
-    if (msg.fileType?.startsWith('audio/')) return true;
-    const url = msg.fileUrl?.toLowerCase() || '';
-    return url.endsWith('.webm') || url.endsWith('.mp3') || url.endsWith('.wav');
   };
 
   if (!parentMessage) return null;
@@ -120,15 +113,7 @@ export default function ThreadPanel({ parentMessage, onClose, onReplySent, curre
 
           {parentMessage.fileUrl && (
             <div className="mt-1">
-              {isAudioFile(parentMessage) ? (
-                <AudioPlayer src={parentMessage.fileUrl} fileName={parentMessage.fileName} />
-              ) : (
-                <img
-                  src={parentMessage.fileUrl}
-                  alt="Attachment"
-                  className="max-h-40 rounded-lg object-cover border border-black/20"
-                />
-              )}
+              <MessageAttachment msg={parentMessage} variant="compact" />
             </div>
           )}
 

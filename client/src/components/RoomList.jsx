@@ -49,8 +49,8 @@ export default function RoomList({
   );
 
   const handleRoomClick = (room) => {
-    const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-    if (room.isPrivate && !unlocked.includes(room._id)) {
+    // Access is decided by the server (room.hasAccess); this only picks the UI path.
+    if (room.isPrivate && !room.hasAccess) {
       setSelectedPrivateRoom(room);
       setJoinPassword('');
       setJoinError('');
@@ -68,13 +68,7 @@ export default function RoomList({
     try {
       await api.post(`/rooms/${selectedPrivateRoom._id}/verify`, { password: joinPassword });
 
-      // Save unlocked state in session
-      const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-      if (!unlocked.includes(selectedPrivateRoom._id)) {
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, selectedPrivateRoom._id]));
-      }
-
-      const targetRoom = selectedPrivateRoom;
+      const targetRoom = { ...selectedPrivateRoom, hasAccess: true };
       setSelectedPrivateRoom(null);
       onSelectRoom(targetRoom);
     } catch (err) {
@@ -88,19 +82,13 @@ export default function RoomList({
     e.preventDefault();
     setCreateError('');
 
-    if (createForm.isPrivate && (!createForm.password || createForm.password.trim().length < 3)) {
-      return setCreateError('Private rooms require a password of at least 3 characters');
+    if (createForm.isPrivate && (!createForm.password || createForm.password.trim().length < 8)) {
+      return setCreateError('Private rooms require a password of at least 8 characters');
     }
 
     setCreating(true);
     try {
       const { data } = await api.post('/rooms', createForm);
-
-      // Auto unlock room for creator
-      if (data.isPrivate) {
-        const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, data._id]));
-      }
 
       setCreateForm({ name: '', description: '', isPrivate: false, password: '' });
       setShowCreateModal(false);
@@ -188,7 +176,7 @@ export default function RoomList({
                     value={createForm.password}
                     onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
                     required={createForm.isPrivate}
-                    minLength={3}
+                    minLength={8}
                     placeholder="Set password for room members"
                     className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
                   />

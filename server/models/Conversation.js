@@ -9,6 +9,13 @@ const conversationSchema = new mongoose.Schema(
         required: true,
       },
     ],
+    // "<smallerId>:<largerId>": one conversation per pair of users, enforced by a
+    // unique index, so concurrent first messages cannot split a DM history.
+    participantsKey: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
     lastMessage: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Message',
@@ -16,5 +23,7 @@ const conversationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+conversationSchema.statics.keyFor = (a, b) => [String(a), String(b)].sort().join(':');
 
 module.exports = mongoose.model('Conversation', conversationSchema);

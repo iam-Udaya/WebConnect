@@ -1,5 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../api/axios';
+import { getSocketStatus, onSocketStatus } from '../socket';
+
+/** True once the live (socket) connection has been down for a few seconds. */
+function useSocketDown(delayMs = 4000) {
+  const [down, setDown] = useState(false);
+  useEffect(() => {
+    let timer;
+    const apply = (status) => {
+      clearTimeout(timer);
+      if (status === 'reconnecting') timer = setTimeout(() => setDown(true), delayMs);
+      else setDown(false);
+    };
+    apply(getSocketStatus());
+    const off = onSocketStatus(apply);
+    return () => {
+      clearTimeout(timer);
+      off();
+    };
+  }, [delayMs]);
+  return down;
+}
 
 export default function ConnectionBanner() {
   const [dbState, setDbState] = useState({
@@ -9,6 +30,7 @@ export default function ConnectionBanner() {
     retrying: false,
   });
   const [dismissed, setDismissed] = useState(false);
+  const socketDown = useSocketDown();
 
   const checkHealth = useCallback(async () => {
     try {
@@ -52,26 +74,28 @@ export default function ConnectionBanner() {
     await checkHealth();
   };
 
-  if (!dbState.checked || dbState.online || dismissed) {
+  const dbDown = dbState.checked && !dbState.online;
+  if ((!dbDown && !socketDown) || dismissed) {
     return null;
   }
+  const message = dbDown ? dbState.message : 'Live connection lost. Reconnecting… new messages may be delayed.';
 
   return (
     <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-300 px-4 py-2 text-xs flex items-center justify-between gap-3 z-50 backdrop-blur-sm transition-all">
       <div className="flex items-center gap-2 min-w-0">
         <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping flex-shrink-0" />
         <span className="font-semibold text-amber-200 flex-shrink-0">Connection Alert:</span>
-        <span className="truncate text-amber-300/90">{dbState.message}</span>
+        <span className="truncate text-amber-300/90">{message}</span>
       </div>
 
       <div className="flex items-center gap-2 flex-shrink-0">
-        <button
+        {dbDown && (<button
           onClick={handleManualRetry}
           disabled={dbState.retrying}
           className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-medium transition-colors disabled:opacity-50"
         >
           {dbState.retrying ? 'Checking...' : 'Retry'}
-        </button>
+        </button>)}
         <button
           onClick={() => setDismissed(true)}
           className="text-amber-400 hover:text-amber-200 p-0.5 rounded"

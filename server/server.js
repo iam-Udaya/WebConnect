@@ -1,6 +1,5 @@
 const express = require('express');
 const http = require('http');
-const path = require('path');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
@@ -13,20 +12,39 @@ require('dotenv').config();
 const authRoutes = require('./routes/authRoutes');
 const roomRoutes = require('./routes/roomRoutes');
 const conversationRoutes = require('./routes/conversationRoutes');
+const fileRoutes = require('./routes/fileRoutes');
+const rtcRoutes = require('./routes/rtcRoutes');
+const { serveSignedFile, serveAvatar } = require('./controllers/fileController');
+const { migrateLegacyAttachments, startUploadCleanup } = require('./utils/maintenance');
 const socketHandler = require('./socket/socketHandler');
+const User = require('./models/User');
+const Room = require('./models/Room');
+const { migrateConversationKeys } = require('./utils/conversations');
+const { assertSecureConfig } = require('./config/security');
+const { allowedOrigins } = require('./config/origins');
 
 const app = express();
 const server = http.createServer(app);
 
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const isProduction = process.env.NODE_ENV === 'production';
 
 // Socket.io setup
 const io = new Server(server, {
   cors: {
-    origin: CLIENT_URL,
+    origin: allowedOrigins,
     methods: ['GET', 'POST'],
   },
+  // Largest legitimate event is a 5000-point whiteboard stroke (~150 KB).
+  maxHttpBufferSize: 256 * 1024,
 });
+
+// Behind Render/Vercel/Nginx the client IP arrives in X-Forwarded-For. Trust exactly
+// the configured number of proxy hops so rate limits see real client IPs (never `true`,
+// which would let clients spoof their IP).
+const trustProxyHops = Number(process.env.TRUST_PROXY ?? (process.env.NODE_ENV === 'production' ? 1 : 0));
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
+// Lets controllers update live sockets when room access changes.
+app.set('io', io);
 
 // Database Status Tracking & Connection Management
 let dbStatus = {
@@ -34,10 +52,26 @@ let dbStatus = {
   retrying: false,
   error: null,
   lastAttempt: null,
+  // True only once this process owns the connection (connectDB was called). Tests
+  // import the app and manage their own throwaway DB; they must never trigger a
+  // reconnect to the real MONGO_URI.
+  managed: false,
 };
+
+async function runStartupMigrations() {
+  try {
+    await User.backfillUsernameLower();
+    await Room.backfillNameLower();
+    await migrateConversationKeys();
+    await migrateLegacyAttachments();
+  } catch (err) {
+    console.error('⚠️ Startup migration failed:', err.message);
+  }
+}
 
 async function connectDB() {
   const primaryUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/webconnect';
+  dbStatus.managed = true;
   dbStatus.lastAttempt = new Date();
 
   try {
@@ -47,13 +81,15 @@ async function connectDB() {
     dbStatus.connected = true;
     dbStatus.error = null;
     console.log('✅ MongoDB connected');
+    await runStartupMigrations();
   } catch (primaryErr) {
     dbStatus.connected = false;
     dbStatus.error = primaryErr.message;
     console.warn(`⚠️ Primary MongoDB connection failed: ${primaryErr.message}`);
 
-    // If primary was a remote URI, attempt local fallback
-    if (primaryUri.includes('mongodb+srv://') || primaryUri.includes('@')) {
+    // Development convenience only: in production, silently writing to a different
+    // (local, empty) database would split data and hide the outage.
+    if (!isProduction && (primaryUri.includes('mongodb+srv://') || primaryUri.includes('@'))) {
       const localUri = 'mongodb://127.0.0.1:27017/webconnect';
       console.log(`🔄 Attempting fallback to local MongoDB (${localUri})...`);
       try {
@@ -61,6 +97,7 @@ async function connectDB() {
         dbStatus.connected = true;
         dbStatus.error = null;
         console.log('✅ Connected to local MongoDB fallback');
+        await runStartupMigrations();
         return;
       } catch (localErr) {
         console.warn(`⚠️ Local MongoDB fallback failed: ${localErr.message}`);
@@ -81,6 +118,7 @@ async function connectDB() {
 
 mongoose.connection.on('disconnected', () => {
   dbStatus.connected = false;
+  if (!dbStatus.managed) return;
   console.warn('⚠️ MongoDB connection lost. Scheduling reconnect...');
   if (!dbStatus.retrying) {
     dbStatus.retrying = true;
@@ -110,10 +148,6 @@ app.use(
 );
 
 // CORS configuration with production support
-const allowedOrigins = process.env.CLIENT_URL
-  ? process.env.CLIENT_URL.split(',').map((u) => u.trim())
-  : ['http://localhost:5173'];
-
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -127,18 +161,30 @@ app.use(
   })
 );
 
-// Body Parsers with payload size limits
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// Body parsers. No JSON endpoint needs more than a few KB; files go through multer.
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
 // NoSQL Query Injection Protection
 app.use(mongoSanitize());
 
-// HTTP Request Logger
-app.use(morgan('dev'));
+// HTTP request log: Apache "combined" format in production, compact in development, off in tests.
+if (process.env.NODE_ENV !== 'test') app.use(morgan(isProduction ? 'combined' : 'dev'));
 
-// Static files directory for uploads
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Files. Attachments are NEVER served statically: only via signed, expiring URLs.
+// /uploads serves avatar images only (they are public by design).
+const fileLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many file requests' },
+});
+app.get('/files/:id', fileLimiter, (req, res, next) => {
+  if (!dbStatus.connected) return res.status(503).json({ message: 'Temporarily unavailable' });
+  return serveSignedFile(req, res, next);
+});
+app.get('/uploads/:name', fileLimiter, serveAvatar);
 
 // Rate Limiting
 const generalApiLimiter = rateLimit({
@@ -169,7 +215,7 @@ app.get('/api/health', (req, res) => {
     uptime: Math.round(process.uptime()),
     database: {
       connected: dbStatus.connected,
-      error: dbStatus.error,
+      error: isProduction ? undefined : dbStatus.error,
       lastAttempt: dbStatus.lastAttempt,
     },
   });
@@ -181,7 +227,7 @@ app.use('/api', (req, res, next) => {
   if (!dbStatus.connected) {
     return res.status(503).json({
       message: 'Database temporarily unavailable. The server is attempting to reconnect.',
-      error: dbStatus.error,
+      error: isProduction ? undefined : dbStatus.error,
     });
   }
   next();
@@ -191,6 +237,8 @@ app.use('/api', (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/conversations', conversationRoutes);
+app.use('/api/files', fileRoutes);
+app.use('/api/rtc', rtcRoutes);
 
 // Root health check
 app.get('/', (req, res) => {
@@ -207,10 +255,18 @@ app.use((req, res) => {
 });
 
 // Error handler
+// eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(err.status || 500).json({
-    message: err.message || 'Internal Server Error',
+  let status = err.status || err.statusCode || 500;
+  if (err.name === 'MulterError') status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+  if (err.message === 'Blocked by CORS policy') status = 403;
+  if (err.type === 'entity.parse.failed') status = 400;
+  if (err.type === 'entity.too.large') status = 413;
+
+  if (status >= 500) console.error(err.stack);
+  res.status(status).json({
+    // Client errors explain themselves; server errors never expose internals.
+    message: status < 500 ? err.message : 'Internal Server Error',
   });
 });
 
@@ -220,9 +276,11 @@ socketHandler(io);
 // Start server and begin database connection when run directly
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {
+  assertSecureConfig();
   server.listen(PORT, () => {
     console.log(`🚀 Server running on http://localhost:${PORT}`);
     connectDB();
+    startUploadCleanup();
   });
 }
 

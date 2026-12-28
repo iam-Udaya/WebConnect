@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import Avatar from './Avatar';
-import AudioPlayer from './AudioPlayer';
+import MessageAttachment from './MessageAttachment';
 import EmojiPickerPopover from './EmojiPickerPopover';
 import { formatAndSanitizeMessage, handleFormattedMessageClick } from '../utils/sanitize';
 
@@ -18,9 +18,16 @@ export default function MessageList({
   onPinMessage,
   onStarMessage,
   highlightedMessageId,
+  hasMore = false,
+  loadingOlder = false,
+  onLoadOlder,
 }) {
   const { user } = useAuth();
   const bottomRef = useRef(null);
+  const containerRef = useRef(null);
+  const firstIdRef = useRef(null);
+  const lastIdRef = useRef(null);
+  const prevHeightRef = useRef(0);
 
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState('');
@@ -34,10 +41,32 @@ export default function MessageList({
     return () => clearInterval(interval);
   }, []);
 
-  // Auto-scroll on new messages or typing changes
+  // Scroll management:
+  //  - a new message at the bottom -> scroll to it;
+  //  - an older page prepended at the top -> keep the reader's place;
+  //  - edits/reactions (same first & last message) -> do not move.
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const firstId = messages[0]?._id;
+    const lastId = messages[messages.length - 1]?._id;
+    if (firstIdRef.current && firstId !== firstIdRef.current && lastId === lastIdRef.current) {
+      el.scrollTop += el.scrollHeight - prevHeightRef.current;
+    } else if (lastId !== lastIdRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: lastIdRef.current ? 'smooth' : 'auto' });
+    }
+    firstIdRef.current = firstId;
+    lastIdRef.current = lastId;
+    prevHeightRef.current = el.scrollHeight;
+  }, [messages]);
+
+  // Typing indicator: follow it only if the reader is already near the bottom.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typingUsers]);
+    const el = containerRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 150) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [typingUsers]);
 
   // Scroll to highlighted message (from search)
   useEffect(() => {
@@ -90,18 +119,6 @@ export default function MessageList({
     setEditText('');
   };
 
-  const isImageFile = (msg) => {
-    if (msg.fileType?.startsWith('image/')) return true;
-    const url = msg.fileUrl?.toLowerCase() || '';
-    return url.endsWith('.png') || url.endsWith('.jpg') || url.endsWith('.jpeg') || url.endsWith('.webp') || url.endsWith('.gif');
-  };
-
-  const isAudioFile = (msg) => {
-    if (msg.fileType?.startsWith('audio/')) return true;
-    const url = msg.fileUrl?.toLowerCase() || '';
-    return url.endsWith('.webm') || url.endsWith('.mp3') || url.endsWith('.wav') || url.endsWith('.ogg') || url.endsWith('.m4a');
-  };
-
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -140,7 +157,19 @@ export default function MessageList({
   }, []);
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent relative">
+    <div ref={containerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent relative">
+      {hasMore && onLoadOlder && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={onLoadOlder}
+            disabled={loadingOlder}
+            className="px-3 py-1.5 rounded-full text-xs font-medium text-slate-300 bg-slate-800/70 border border-slate-700/60 hover:bg-slate-700/70 disabled:opacity-50 transition-colors"
+          >
+            {loadingOlder ? 'Loading…' : 'Load older messages'}
+          </button>
+        </div>
+      )}
       {/* Image Preview Modal */}
       {previewImage && (
         <div
@@ -184,7 +213,7 @@ export default function MessageList({
                 const isEditing = editingId === msg._id;
                 const isDeleted = msg.isDeleted;
                 const isHighlighted = msg._id === highlightedMessageId;
-                const isStarred = msg.starredBy?.includes(user?._id);
+                const isStarred = Boolean(msg.starred);
 
                 return (
                   <div
@@ -348,32 +377,7 @@ export default function MessageList({
                         {/* File Attachment Render */}
                         {msg.fileUrl && !isDeleted && (
                           <div className="mt-1">
-                            {isAudioFile(msg) ? (
-                              <AudioPlayer src={msg.fileUrl} fileName={msg.fileName} />
-                            ) : isImageFile(msg) ? (
-                              <img
-                                src={msg.fileUrl}
-                                alt={msg.fileName || 'Attached image'}
-                                onClick={() => setPreviewImage(msg.fileUrl)}
-                                className="max-w-[280px] max-h-[220px] rounded-xl object-cover cursor-pointer hover:opacity-90 transition-opacity border border-black/20"
-                              />
-                            ) : (
-                              <a
-                                href={msg.fileUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex items-center gap-3 p-2.5 bg-slate-900/60 border border-slate-700/60 rounded-xl hover:bg-slate-900 transition-colors"
-                              >
-                                <span className="text-xl">📄</span>
-                                <div className="min-w-0 flex-1">
-                                  <p className="font-semibold text-xs text-white truncate">
-                                    {msg.fileName || 'Download Attachment'}
-                                  </p>
-                                  <span className="text-[10px] text-slate-400">Click to open/download</span>
-                                </div>
-                                <span className="text-xs text-indigo-400 font-bold">↓</span>
-                              </a>
-                            )}
+                            <MessageAttachment msg={msg} onPreview={setPreviewImage} />
                           </div>
                         )}
 

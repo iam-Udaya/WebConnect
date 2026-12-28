@@ -1,32 +1,28 @@
 /**
  * Environment Variable Validation Script
- * Verifies required variables before deployment
+ * Verifies required variables before deployment: `npm run check-env`
  */
 require('dotenv').config();
-
-const requiredEnv = ['MONGO_URI', 'JWT_SECRET'];
-const optionalEnv = ['PORT', 'CLIENT_URL', 'NODE_ENV', 'JWT_EXPIRES_IN'];
+const { checkSecurityConfig } = require('../config/security');
 
 console.log('🔍 Checking environment configuration...\n');
-let hasErrors = false;
 
-requiredEnv.forEach((key) => {
-  if (!process.env[key] || process.env[key].includes('CHANGE_ME')) {
-    console.error(`❌ Missing or placeholder required variable: ${key}`);
-    hasErrors = true;
-  } else {
-    console.log(`✅ ${key} is configured`);
-  }
+// This script exists to gate deployments, so always apply the production rules.
+const { errors, warnings } = checkSecurityConfig({ ...process.env, NODE_ENV: 'production' });
+
+['MONGO_URI', 'JWT_SECRET'].forEach((key) => {
+  if (process.env[key]) console.log(`✅ ${key} is set`);
 });
-
-optionalEnv.forEach((key) => {
+['PORT', 'CLIENT_URL', 'NODE_ENV', 'JWT_EXPIRES_IN'].forEach((key) => {
   console.log(`ℹ️  ${key}: ${process.env[key] || '(default)'}`);
 });
 
-if (hasErrors) {
-  console.error('\n🚨 Environment validation failed. Please update your .env file before deploying.');
+warnings.forEach((w) => console.warn(`⚠️  ${w}`));
+errors.forEach((e) => console.error(`❌ ${e}`));
+
+if (errors.length) {
+  console.error('\n🚨 Environment validation failed. Fix the errors above before deploying.');
   process.exit(1);
-} else {
-  console.log('\n✨ Environment configuration valid!');
-  process.exit(0);
 }
+console.log('\n✨ Environment configuration valid!');
+process.exit(0);

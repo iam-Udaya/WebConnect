@@ -3,3 +3,7 @@ node_modules/
 dist/
 .DS_Store
 *.log
+
+# User uploads are runtime data, never source (keep the folder itself).
+server/uploads/*
+!server/uploads/.gitkeep

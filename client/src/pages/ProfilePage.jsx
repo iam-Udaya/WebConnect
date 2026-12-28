@@ -6,7 +6,7 @@ import Avatar from '../components/Avatar';
 import api from '../api/axios';
 
 export default function ProfilePage() {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, logoutEverywhere } = useAuth();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState(user?.username || '');
@@ -125,10 +125,10 @@ export default function ProfilePage() {
                   type="file"
                   ref={fileInputRef}
                   onChange={handleAvatarSelect}
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
                   className="hidden"
                 />
-                <p className="text-slate-500 text-xs">Click avatar to change • Max 5MB</p>
+                <p className="text-slate-500 text-xs">Click avatar to change • PNG, JPG, GIF or WebP, max 2MB</p>
               </div>
 
               {/* Username */}
@@ -139,7 +139,9 @@ export default function ProfilePage() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   minLength={3}
-                  maxLength={30}
+                  maxLength={32}
+                  pattern="[a-zA-Z0-9_.\-]{3,32}"
+                  title="3-32 characters: letters, numbers, dot, dash or underscore"
                   required
                   className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
                 />
@@ -166,6 +168,23 @@ export default function ProfilePage() {
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
             </form>
+
+            {/* Sessions */}
+            <div className="mt-6 pt-5 border-t border-slate-700/50">
+              <p className="text-xs text-slate-400 mb-2">
+                Lost a device or signed in somewhere you shouldn&apos;t have? This signs out every browser and device.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  await logoutEverywhere();
+                  navigate('/login');
+                }}
+                className="w-full py-2.5 border border-red-500/40 text-red-300 hover:bg-red-500/10 rounded-xl text-sm font-medium transition-colors"
+              >
+                Sign out of all devices
+              </button>
+            </div>
           </div>
         </div>
       </div>

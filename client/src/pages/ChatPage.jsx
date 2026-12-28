@@ -17,6 +17,15 @@ import { playSentSound, playReceivedSound, playMentionSound } from '../utils/sou
 import { getSocket } from '../socket';
 import api from '../api/axios';
 
+const PAGE_SIZE = 50;
+const ACK_TIMEOUT_MS = 8000;
+
+/** Live updates replace a message object; keep the viewer-only `starred` flag. */
+const mergeUpdate = (prev, updated) =>
+  prev.map((m) => (m._id === updated._id ? { ...updated, starred: m.starred } : m));
+
+const canNotify = () => typeof window !== 'undefined' && 'Notification' in window;
+
 export default function ChatPage() {
   const { roomId } = useParams();
   const location = useLocation();
@@ -44,6 +53,29 @@ export default function ChatPage() {
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [activeThreadMessage, setActiveThreadMessage] = useState(null);
+  const [serverNotice, setServerNotice] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [pageVisible, setPageVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
+  const noticeTimerRef = useRef(null);
+  const sentReadRef = useRef(new Set());
+
+  const showNotice = useCallback((text) => {
+    setServerNotice(text);
+    clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setServerNotice(''), 3500);
+  }, []);
+  useEffect(() => () => clearTimeout(noticeTimerRef.current), []);
+
+  /** Emits with an acknowledgement; shows the server's reason (or a timeout) on failure. */
+  const emitWithFeedback = useCallback((event, data, failText = 'That did not go through.') => {
+    const socket = getSocket();
+    if (!socket) return;
+    socket.timeout(ACK_TIMEOUT_MS).emit(event, data, (err, res) => {
+      if (err) showNotice(`${failText} Check your connection and try again.`);
+      else if (res && res.ok === false) showNotice(res.error || failText);
+    });
+  }, [showNotice]);
 
   // Refs to track active room/user for the global unread listener
   const activeRoomRef = useRef(null);
@@ -75,6 +107,7 @@ export default function ChatPage() {
 
     setLoadingMsgs(true);
     setMessages([]);
+    setHasMore(false);
     setPinnedMessages([]);
     setTypingUsers([]);
 
@@ -84,19 +117,31 @@ export default function ChatPage() {
 
     // Load room message history & pinned messages via REST
     api
-      .get(`/rooms/${roomId}/messages`)
-      .then(({ data }) => setMessages(data))
-      .catch(console.error)
+      .get(`/rooms/${roomId}/messages`, { params: { limit: PAGE_SIZE } })
+      .then(({ data }) => {
+        setMessages(data);
+        setHasMore(data.length >= PAGE_SIZE);
+      })
+      .catch((err) => {
+        if (err.response?.status === 403) {
+          navigate('/lobby', { replace: true, state: { lockedRoomId: roomId } });
+        } else if (err.response?.status === 404 || err.response?.status === 400) {
+          navigate('/lobby', { replace: true });
+        } else {
+          console.error(err);
+        }
+      })
       .finally(() => setLoadingMsgs(false));
 
     api
       .get(`/rooms/${roomId}/pinned`)
       .then(({ data }) => setPinnedMessages(data || []))
-      .catch(console.error);
+      .catch(() => {});
 
     // Listeners for Room
     const handleReceive = (msg) => {
-      if (msg.room === roomId) {
+      // Thread replies belong to their thread, not the main feed.
+      if (msg.room === roomId && !msg.parentMessage) {
         setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
       }
     };
@@ -136,7 +181,75 @@ export default function ChatPage() {
       socket.off('user_stop_typing', handleUserStopTyping);
       socket.emit('leave_room');
     };
-  }, [roomId, activeUser]);
+  }, [roomId, activeUser, navigate]);
+
+  // Feedback when the server throttles or rejects an action (otherwise it would fail silently).
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    const handleLimited = () => showNotice('You are doing that too fast. Please slow down.');
+    const handleError = (err) => {
+      if (err?.message) showNotice(err.message);
+    };
+    socket.on('rate_limited', handleLimited);
+    socket.on('error', handleError);
+    return () => {
+      socket.off('rate_limited', handleLimited);
+      socket.off('error', handleError);
+    };
+  }, [showNotice]);
+
+  // Server-side access changes: refused on join, or removed (left / password changed / room deleted).
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+
+    const NOTICES = {
+      password_changed: 'The room password was changed. Enter the new password to rejoin.',
+      deleted: 'This room was deleted.',
+      left: 'You left this room.',
+    };
+
+    const handleRevoked = ({ roomId: revokedId, reason }) => {
+      setRooms((prev) =>
+        reason === 'deleted'
+          ? prev.filter((r) => r._id !== revokedId)
+          : prev.map((r) => (r._id === revokedId ? { ...r, hasAccess: !r.isPrivate } : r))
+      );
+      if (revokedId !== roomIdRef.current || activeUserRef.current) return;
+      setActiveRoom(null);
+      setMessages([]);
+      navigate('/lobby', {
+        replace: true,
+        state: reason === 'password_changed' ? { lockedRoomId: revokedId, accessNotice: NOTICES[reason] } : null,
+      });
+    };
+
+    const handleDenied = ({ roomId: deniedId }) => {
+      if (deniedId !== roomIdRef.current || activeUserRef.current) return;
+      navigate('/lobby', { replace: true, state: { lockedRoomId: deniedId } });
+    };
+
+    // A room was deleted by its creator: drop it from everyone's sidebar.
+    const handleRemoved = ({ roomId: removedId }) => {
+      setRooms((prev) => prev.filter((r) => r._id !== removedId));
+      setUnreadCounts((prev) => {
+        if (!(removedId in prev)) return prev;
+        const n = { ...prev };
+        delete n[removedId];
+        return n;
+      });
+    };
+
+    socket.on('room_access_revoked', handleRevoked);
+    socket.on('room_access_denied', handleDenied);
+    socket.on('room_removed', handleRemoved);
+    return () => {
+      socket.off('room_access_revoked', handleRevoked);
+      socket.off('room_access_denied', handleDenied);
+      socket.off('room_removed', handleRemoved);
+    };
+  }, [navigate]);
 
   // Handle Direct Message Selection & History
   useEffect(() => {
@@ -146,21 +259,24 @@ export default function ChatPage() {
 
     setLoadingMsgs(true);
     setMessages([]);
+    setHasMore(false);
     setTypingUsers([]);
 
-    // Fetch DM history via REST
+    // Fetch DM history via REST (newest page)
     api
-      .get(`/conversations/${activeUser._id}/messages`)
-      .then(({ data }) => setMessages(data.messages))
+      .get(`/conversations/${activeUser._id}/messages`, { params: { limit: PAGE_SIZE } })
+      .then(({ data }) => {
+        setMessages(data.messages);
+        setHasMore(Boolean(data.hasMore));
+      })
       .catch(console.error)
       .finally(() => setLoadingMsgs(false));
 
     // Listeners for DM
     const handleReceiveDM = (msg) => {
-      if (
-        msg.sender._id === activeUser._id ||
-        msg.recipientId === activeUser._id
-      ) {
+      if (msg.parentMessage) return; // thread reply: shown in its thread only
+      const other = msg.recipient || msg.recipientId;
+      if (msg.sender?._id === activeUser._id || other === activeUser._id) {
         setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
       }
     };
@@ -198,23 +314,9 @@ export default function ChatPage() {
     const socket = getSocket();
     if (!socket) return;
 
-    const handleMessageUpdated = (updatedMsg) => {
-      setMessages((prev) =>
-        prev.map((m) => (m._id === updatedMsg._id ? updatedMsg : m))
-      );
-    };
-
-    const handleMessageDeleted = (deletedMsg) => {
-      setMessages((prev) =>
-        prev.map((m) => (m._id === deletedMsg._id ? deletedMsg : m))
-      );
-    };
-
-    const handleMessageReacted = (reactedMsg) => {
-      setMessages((prev) =>
-        prev.map((m) => (m._id === reactedMsg._id ? reactedMsg : m))
-      );
-    };
+    const handleMessageUpdated = (updatedMsg) => setMessages((prev) => mergeUpdate(prev, updatedMsg));
+    const handleMessageDeleted = (deletedMsg) => setMessages((prev) => mergeUpdate(prev, deletedMsg));
+    const handleMessageReacted = (reactedMsg) => setMessages((prev) => mergeUpdate(prev, reactedMsg));
 
     const handleMessagesRead = ({ messageIds, user: readerUser, readAt }) => {
       setMessages((prev) =>
@@ -245,9 +347,7 @@ export default function ChatPage() {
     };
 
     const handleMessagePinned = (pinnedMsg) => {
-      setMessages((prev) =>
-        prev.map((m) => (m._id === pinnedMsg._id ? pinnedMsg : m))
-      );
+      setMessages((prev) => mergeUpdate(prev, pinnedMsg));
       setPinnedMessages((prev) => {
         if (pinnedMsg.isPinned) {
           const filtered = prev.filter((m) => m._id !== pinnedMsg._id);
@@ -274,21 +374,30 @@ export default function ChatPage() {
     };
   }, []);
 
-  // Emit read receipts when messages enter view
+  // Track tab visibility: messages are only "read" while the tab is actually visible.
   useEffect(() => {
-    if (!messages.length || !user) return;
+    const onVisibility = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Emit read receipts for messages on screen, once each.
+  useEffect(() => {
+    if (!messages.length || !user || !pageVisible) return;
     const socket = getSocket();
     if (!socket) return;
 
+    const sent = sentReadRef.current;
     const unreadFromOthers = messages
       .filter((m) => {
-        const isFromOther = m.sender?._id !== user._id;
-        const alreadyRead = m.readBy?.some(
-          (r) => (r.user?._id || r.user) === user._id
-        );
-        return isFromOther && !alreadyRead;
+        if (m.isDeleted || sent.has(m._id) || m.sender?._id === user._id) return false;
+        return !m.readBy?.some((r) => (r.user?._id || r.user) === user._id);
       })
-      .map((m) => m._id);
+      .map((m) => m._id)
+      .slice(-200);
+    // Remembered locally so a later `messages` change does not re-send the same ids
+    // (the server's messages_read echo then records them in readBy).
+    unreadFromOthers.forEach((id) => sent.add(id));
 
     if (unreadFromOthers.length > 0) {
       if (activeRoom && roomId) {
@@ -300,7 +409,7 @@ export default function ChatPage() {
         });
       }
     }
-  }, [messages, user, activeRoom, roomId, activeUser]);
+  }, [messages, user, activeRoom, roomId, activeUser, pageVisible]);
 
   // Keep refs in sync for the unread listener
   useEffect(() => { roomIdRef.current = roomId; }, [roomId]);
@@ -318,41 +427,32 @@ export default function ChatPage() {
       return new RegExp(`(^|\\s)@${escaped}\\b`, 'i').test(content);
     };
 
+    // Browsers without the Notification API (older iOS Safari, some webviews) just skip it.
     const sendBrowserNotification = (title, body, force = false) => {
-      if ((document.hidden || force) && Notification.permission === 'granted') {
-        const n = new Notification(title, { body, icon: '/vite.svg' });
-        n.onclick = () => { window.focus(); n.close(); };
+      if (!canNotify()) return;
+      try {
+        if ((document.hidden || force) && Notification.permission === 'granted') {
+          const n = new Notification(title, { body, icon: '/vite.svg' });
+          n.onclick = () => { window.focus(); n.close(); };
+        }
+      } catch {
+        /* some mobile browsers throw on `new Notification` */
       }
     };
 
     // Request notification permission once
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
+    if (canNotify() && Notification.permission === 'default') {
+      Notification.requestPermission().catch?.(() => {});
     }
 
+    // Messages in the room that is open (the socket is joined only to that room).
     const handleUnreadRoomMsg = (msg) => {
-      const currentRoomId = roomIdRef.current;
-      const currentActiveUser = activeUserRef.current;
       const isOwnMsg = msg.sender?._id === user?._id;
-      const mentioned = !isOwnMsg && isUserMentioned(msg.content);
-
-      if (mentioned) {
-        playMentionSound();
-      } else if (!isOwnMsg) {
-        playReceivedSound();
-      }
-
-      if (msg.room && (msg.room !== currentRoomId || currentActiveUser)) {
-        setUnreadCounts((prev) => ({
-          ...prev,
-          [msg.room]: (prev[msg.room] || 0) + 1,
-        }));
-        sendBrowserNotification(
-          mentioned ? `🔔 @${msg.sender?.username || 'Someone'} mentioned you` : 'WebConnect',
-          `${msg.sender?.username || 'Someone'}: ${msg.content || '\ud83d\udcce Attachment'}`,
-          mentioned
-        );
-      } else if (mentioned && document.hidden) {
+      if (isOwnMsg) return;
+      const mentioned = isUserMentioned(msg.content);
+      if (mentioned) playMentionSound();
+      else playReceivedSound();
+      if (mentioned && document.hidden) {
         sendBrowserNotification(
           `🔔 @${msg.sender?.username || 'Someone'} mentioned you`,
           msg.content || '\ud83d\udcce Attachment'
@@ -360,7 +460,23 @@ export default function ChatPage() {
       }
     };
 
+    // New messages in rooms you are a member of but not looking at (unread badges).
+    const handleRoomActivity = (evt) => {
+      if (!evt?.roomId || evt.sender?._id === user?._id) return;
+      const viewingIt = evt.roomId === roomIdRef.current && !activeUserRef.current;
+      if (viewingIt) return;
+      const mentioned = isUserMentioned(evt.preview);
+      if (mentioned) playMentionSound();
+      setUnreadCounts((prev) => ({ ...prev, [evt.roomId]: (prev[evt.roomId] || 0) + 1 }));
+      sendBrowserNotification(
+        mentioned ? `🔔 @${evt.sender?.username || 'Someone'} mentioned you in #${evt.roomName}` : `#${evt.roomName}`,
+        `${evt.sender?.username || 'Someone'}: ${evt.preview || '\ud83d\udcce Attachment'}`,
+        mentioned
+      );
+    };
+
     const handleUnreadDM = (msg) => {
+      if (msg.parentMessage) return;
       const currentActiveUser = activeUserRef.current;
       const senderId = msg.sender?._id;
       const isOwnMsg = senderId === user?._id;
@@ -392,11 +508,13 @@ export default function ChatPage() {
     };
 
     socket.on('receive_message', handleUnreadRoomMsg);
+    socket.on('room_activity', handleRoomActivity);
     socket.on('receive_direct_message', handleUnreadDM);
     socket.on('incoming_call', handleIncomingCall);
 
     return () => {
       socket.off('receive_message', handleUnreadRoomMsg);
+      socket.off('room_activity', handleRoomActivity);
       socket.off('receive_direct_message', handleUnreadDM);
       socket.off('incoming_call', handleIncomingCall);
     };
@@ -405,6 +523,7 @@ export default function ChatPage() {
   const handleSelectRoom = useCallback((room) => {
     setActiveUser(null);
     setActiveRoom(room);
+    setRooms((prev) => prev.map((r) => (r._id === room._id ? { ...r, ...room } : r)));
     activeRoomRef.current = room;
     activeUserRef.current = null;
     // Clear unread for this room
@@ -426,24 +545,19 @@ export default function ChatPage() {
     handleSelectRoom(newRoom);
   }, [handleSelectRoom]);
 
-  const handleSendMessage = useCallback((content, fileUrl, fileName, fileType) => {
-    const socket = getSocket();
-    if (!socket || (!roomId && !activeUser)) return;
+  // `upload` is the server's upload record ({ uploadId, ... }); only its id is sent.
+  const handleSendMessage = useCallback((content, upload) => {
+    if (!getSocket() || (!roomId && !activeUser)) return;
+    const uploadId = upload?.uploadId;
 
     if (activeRoom && roomId) {
-      socket.emit('send_message', { roomId, content, fileUrl, fileName, fileType });
+      emitWithFeedback('send_message', { roomId, content, uploadId }, 'Message not sent.');
       playSentSound();
     } else if (activeUser) {
-      socket.emit('send_direct_message', {
-        recipientId: activeUser._id,
-        content,
-        fileUrl,
-        fileName,
-        fileType,
-      });
+      emitWithFeedback('send_direct_message', { recipientId: activeUser._id, content, uploadId }, 'Message not sent.');
       playSentSound();
     }
-  }, [activeRoom, roomId, activeUser]);
+  }, [activeRoom, roomId, activeUser, emitWithFeedback]);
 
   const handleTyping = useCallback(() => {
     const socket = getSocket();
@@ -466,16 +580,12 @@ export default function ChatPage() {
   }, [activeRoom, roomId, activeUser]);
 
   const handleEditMessage = useCallback((messageId, content) => {
-    const socket = getSocket();
-    if (!socket) return;
-    socket.emit('edit_message', { messageId, content });
-  }, []);
+    emitWithFeedback('edit_message', { messageId, content }, 'Edit not saved.');
+  }, [emitWithFeedback]);
 
   const handleDeleteMessage = useCallback((messageId) => {
-    const socket = getSocket();
-    if (!socket) return;
-    socket.emit('delete_message', { messageId });
-  }, []);
+    emitWithFeedback('delete_message', { messageId }, 'Message not deleted.');
+  }, [emitWithFeedback]);
 
   const handleReactMessage = useCallback((messageId, emoji) => {
     const socket = getSocket();
@@ -493,12 +603,44 @@ export default function ChatPage() {
     try {
       const { data } = await api.post(`/rooms/messages/${messageId}/star`);
       setMessages((prev) =>
-        prev.map((m) => (m._id === messageId ? { ...m, starredBy: data.starredBy } : m))
+        prev.map((m) => (m._id === messageId ? { ...m, starred: data.starred } : m))
       );
     } catch (err) {
       console.error('Failed to star message:', err);
     }
   }, []);
+
+  // Older history, one page at a time (cursor = oldest message on screen).
+  const handleLoadOlder = useCallback(async () => {
+    if (loadingOlder || !hasMore || !messages.length) return;
+    const before = messages[0]._id;
+    setLoadingOlder(true);
+    try {
+      let older;
+      let more;
+      if (activeUser) {
+        const { data } = await api.get(`/conversations/${activeUser._id}/messages`, { params: { before, limit: PAGE_SIZE } });
+        older = data.messages;
+        more = Boolean(data.hasMore);
+      } else if (roomId) {
+        const { data } = await api.get(`/rooms/${roomId}/messages`, { params: { before, limit: PAGE_SIZE } });
+        older = data;
+        more = data.length >= PAGE_SIZE;
+      } else {
+        return;
+      }
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m._id));
+        return [...older.filter((m) => !seen.has(m._id)), ...prev];
+      });
+      setHasMore(more);
+    } catch (err) {
+      console.error('Failed to load older messages:', err);
+      showNotice('Could not load older messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [loadingOlder, hasMore, messages, activeUser, roomId, showNotice]);
 
   const jumpToMessage = useCallback((msgId) => {
     setHighlightedMessageId(msgId);
@@ -768,7 +910,10 @@ export default function ChatPage() {
               )}
 
               {view === 'whiteboard' && activeRoom ? (
-                <Whiteboard roomId={roomId} />
+                <Whiteboard
+                  roomId={roomId}
+                  canClear={String(activeRoom.createdBy?._id || activeRoom.createdBy) === String(user?._id)}
+                />
               ) : (
                 <>
                   {activeRoom && (
@@ -789,7 +934,15 @@ export default function ChatPage() {
                     onPinMessage={activeRoom ? handlePinMessage : undefined}
                     onStarMessage={handleStarMessage}
                     highlightedMessageId={highlightedMessageId}
+                    hasMore={hasMore}
+                    loadingOlder={loadingOlder}
+                    onLoadOlder={handleLoadOlder}
                   />
+                  {serverNotice && (
+                    <div role="status" className="mx-4 mb-1 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                      {serverNotice}
+                    </div>
+                  )}
                   <MessageInput
                     onSend={handleSendMessage}
                     onTyping={handleTyping}
@@ -820,15 +973,7 @@ export default function ChatPage() {
                 parentMessage={activeThreadMessage}
                 onClose={() => setActiveThreadMessage(null)}
                 currentUser={user}
-                onReplySent={(parentMsgId) => {
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m._id === parentMsgId
-                        ? { ...m, replyCount: (m.replyCount || 0) + 1 }
-                        : m
-                    )
-                  );
-                }}
+                onSendFailed={showNotice}
               />
             )}
           </div>
@@ -852,9 +997,16 @@ export default function ChatPage() {
             setActiveRoom(null);
             navigate('/lobby');
           }}
-          onLeaveRoom={() => {
+          onLeaveRoom={async () => {
+            const leavingId = activeRoom._id;
+            try {
+              await api.post(`/rooms/${leavingId}/leave`);
+            } catch (err) {
+              console.error('Failed to leave room:', err);
+            }
             const socket = getSocket();
             if (socket) socket.emit('leave_room');
+            setRooms((prev) => prev.map((r) => (r._id === leavingId ? { ...r, hasAccess: !r.isPrivate } : r)));
             setActiveRoom(null);
             navigate('/lobby');
           }}

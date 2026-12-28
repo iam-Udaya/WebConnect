@@ -27,6 +27,7 @@ afterAll(async () => {
 
 describe('Socket.io Real-Time Integration Tests', () => {
   let token1;
+  let user1Id;
   let token2;
   let user2Id;
   let roomId;
@@ -40,6 +41,7 @@ describe('Socket.io Real-Time Integration Tests', () => {
       password: 'password123',
     });
     token1 = r1.body.token;
+    user1Id = r1.body._id;
 
     const r2 = await request(app).post('/api/auth/register').send({
       username: 'sock_bob',
@@ -112,11 +114,13 @@ describe('Socket.io Real-Time Integration Tests', () => {
       client2.once('whiteboard_draw', resolve);
       client1.emit('whiteboard_draw', {
         roomId,
-        stroke: { id: 's1', tool: 'pen', points: [{ x: 10, y: 10 }] },
+        stroke: { id: `${user1Id}-1-1`, tool: 'pen', color: '#ffffff', size: 3, points: [{ x: 10, y: 10 }] },
       });
     });
 
-    expect(strokeData.stroke.id).toBe('s1');
+    expect(strokeData.stroke.id).toBe(`${user1Id}-1-1`);
     expect(strokeData.stroke.tool).toBe('pen');
+    // Ownership is stamped by the server, not trusted from the client.
+    expect(strokeData.stroke.userId).toBe(user1Id);
   });
 });

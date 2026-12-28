@@ -4,19 +4,19 @@
 
 - [x] **JWT Authentication & Authorization**
   - [x] Register new user (`POST /api/auth/register`) with bcrypt hashing
-  - [x] Login (`POST /api/auth/login`) with JWT token generation (7d expiration)
+  - [x] Login (`POST /api/auth/login`): 15-min access token + rotating httpOnly refresh cookie (server-side sessions)
   - [x] Protected routes middleware (`protect`)
   - [x] Current user endpoint (`GET /api/auth/me`) & user list (`GET /api/auth/users`)
-  - [x] Frontend `AuthContext` with persistent localStorage auth & secure logout
+  - [x] Frontend `AuthContext`: session restored from the refresh cookie (nothing in localStorage); logout revokes the session server-side; "sign out of all devices"
 - [x] **Chat Rooms Management**
   - [x] Create room with name, description, and optional password
   - [x] Browse and list all rooms (`GET /api/rooms`)
   - [x] Private password-protected rooms with verification (`POST /api/rooms/:id/verify`)
-  - [x] Session storage caching for unlocked rooms
+  - [x] Server-side room membership (`Room.members`), enforced on every REST route and socket event
 - [x] **Real-Time Room Messaging (Socket.io)**
   - [x] Join room (`join_room`), leave room (`leave_room`)
   - [x] Real-time message broadcast (`send_message`, `receive_message`)
-  - [x] Message history persistence in MongoDB (`GET /api/rooms/:id/messages`)
+  - [x] Message history persistence in MongoDB (`GET /api/rooms/:id/messages`, newest first, `?before=` pagination)
   - [x] Typing indicators in rooms (`user_typing`, `user_stop_typing`)
   - [x] Real-time online users counter per room (`room_users`)
 - [x] **Direct Messages (1-on-1 DMs)**
@@ -29,9 +29,9 @@
   - [x] Message soft-deletion with tombstone ("This message was deleted")
   - [x] Emoji reactions with toggle support (add/remove emoji per user)
 - [x] **File Attachments**
-  - [x] Multer storage middleware (`/uploads` directory)
+  - [x] Multer storage with magic-byte verification, random names and per-user quotas
   - [x] File upload endpoint (`POST /api/rooms/upload`) with 10MB limit
-  - [x] Image preview in chat and document download cards
+  - [x] Image preview in chat and document download cards, served via signed expiring `/files/:id` links
 - [x] **User Profiles & Avatars**
   - [x] User schema avatar field
   - [x] Avatar upload endpoint (`POST /api/auth/avatar`) with image type validation
@@ -40,7 +40,7 @@
   - [x] Reusable `Avatar.jsx` with initials fallback & gradient styling
   - [x] Avatars in message bubbles, DM sidebar, room lists, and navbar
 - [x] **In-Room Message Search**
-  - [x] MongoDB `$text` index on message content
+  - [x] Case-insensitive literal search (escaped regex; a `$text` index exists but is not used by search yet)
   - [x] Search endpoint (`GET /api/rooms/:id/messages/search?q=`)
   - [x] `SearchPanel.jsx` modal with 300ms debounced search
   - [x] Highlighted search keyword matches and jump-to-message
@@ -64,7 +64,7 @@
 
 - [x] **Database Connectivity & Fallback**
   - [x] Resilient MongoDB connection manager with auto-reconnect retry loop in `server/server.js`
-  - [x] Local MongoDB fallback when remote URI is unreachable
+  - [x] Local MongoDB fallback when remote URI is unreachable (development only; disabled in production)
   - [x] System health endpoint (`GET /api/health`) reporting live connection and uptime status
   - [x] Graceful 503 response middleware for DB-dependent routes when disconnected
   - [x] Universal frontend `ConnectionBanner` alerting user of network/database status with manual retry trigger
@@ -82,7 +82,7 @@
 - [x] **Security Hardening**
   - [x] Rate limiting on auth routes and general API (`express-rate-limit` with 30 attempts/15m on `/api/auth/*`)
   - [x] HTTP security headers with `helmet` (configured with `crossOriginResourcePolicy`)
-  - [x] Strict file upload validation in `uploadMiddleware.js` (MIME & extension whitelist: JPEG, PNG, WEBP, GIF, PDF, TXT, DOCX, XLSX, ZIP)
+  - [x] Strict file upload validation (extension whitelist + magic-byte sniffing: JPEG, PNG, WEBP, GIF, PDF, TXT, DOCX, XLSX, ZIP and audio WEBM/OGG/WAV/MP3/M4A/AAC)
   - [x] NoSQL query injection prevention (`express-mongo-sanitize` stripping `$` and `.`)
   - [x] Client-side XSS sanitization (`DOMPurify`) and safe auto-linking in `sanitize.js`
   - [x] CORS origin whitelist lockdown with production URL support
@@ -92,7 +92,7 @@
   - [x] Auto-close drawer on room or user selection
   - [x] Responsive compact Whiteboard toolbar and touch-friendly drawing controls
 - [x] **Production Deployment & DevOps**
-  - [x] Frontend deployment config (`client/vercel.json` SPA routing rewrites)
+  - [x] Frontend deployment config (`client/vercel.json` SPA rewrites + CSP and security headers)
   - [x] Backend deployment config (`render.yaml` blueprint + `server/Dockerfile`)
   - [x] Docker Compose setup (`docker-compose.yml`) for running MongoDB, Server, and Client with one command
   - [x] Production environment variable audit and validation script (`npm run check-env` via `scripts/validate-env.js`)
@@ -156,7 +156,40 @@
   - [x] Socket event integration tests
 - [x] **Frontend Automated Tests**
   - [x] Unit & component testing with Vitest and React Testing Library
-  - [x] End-to-end tests with Playwright (Register → Join Room → Send Message → Draw Whiteboard)
+  - [x] End-to-end tests with Playwright (Register → Room → Message → Signed image → Two-user whiteboard; session reload/unread badge/logout)
 - [x] **CI/CD Pipeline**
-  - [x] GitHub Actions workflow for linting, building, and test automation on push/PR
+  - [x] GitHub Actions workflow: dependency audit, lint, build, API/socket/unit tests, and Playwright E2E against a MongoDB service
+
+---
+
+### 🔥 Tier 5 — Infrastructure, Redis & Production Scale
+
+- [ ] **Redis Integration (Docker & Cloud)**
+  - [ ] Add `redis:7-alpine` service and `redis-data` volume to `docker-compose.yml` (`REDIS_URL`)
+  - [ ] Wire `@socket.io/redis-adapter` with `ioredis` in `server/server.js` for multi-instance Socket.io scaling
+  - [ ] Migrate in-memory `roomUsers` presence tracking to Redis Sets/Hashes with TTL
+  - [ ] Persist live `roomWhiteboardStates` strokes in Redis Lists across server restarts
+  - [ ] Back `express-rate-limit` with `rate-limit-redis` and cache hot queries (`GET /api/rooms`)
+  - [ ] Add BullMQ background job queue for async link previews and notifications
+- [ ] **Database & Media Storage Scaling**
+  - [x] Add MongoDB compound indexes (`{ room, parentMessage, _id: -1 }`, `{ conversation, parentMessage, _id: -1 }`)
+  - [x] Replace `.limit(100)` message loading with cursor-based pagination ("Load older messages")
+  - [ ] Migrate local disk Multer uploads (`server/uploads/`) to Cloudflare R2 / AWS S3 object storage
+- [ ] **WebRTC & Production Deployment**
+  - [x] TURN support via server-minted, expiring credentials (`GET /api/rtc/ice-servers`); set `TURN_URLS` + `TURN_SECRET` to enable
+  - [ ] Provision an actual TURN server (coturn / managed provider)
+  - [ ] Deploy frontend to Vercel (`client/vercel.json`) and backend to Render/Railway with HTTPS
+  - [ ] Provision managed MongoDB Atlas, Upstash Redis, and R2 bucket in production environment variables
+
+---
+
+### 🛡️ Tier 6 — Security Audit & Hardening (see `SECURITY_AUDIT.md`)
+
+- [x] **Phase 1, stop the leaks**: server-enforced private rooms, message-level authorization, no regex injection, no emails in the user list, crash-proof socket handlers, patched dependencies, safe Docker/compose defaults
+- [x] **Phase 2, abuse resistance**: server-issued upload ids, private signed and expiring file links, content sniffing, upload quotas and cleanup, socket rate limits and connection caps, bounded whiteboard, validated WebRTC payloads, proxy-aware config
+- [x] **Phase 3, correctness and hardening**: revocable short-lived sessions with a rotating refresh cookie, paginated history, thread fixes, unread badges, read-receipt loop fix, acknowledgements, one DM per pair, server-side call state, room-name rules, starred privacy, CSP, safe test DB defaults
+- [x] **Phase 4, keep it fixed**: access-denied matrix (`server/tests/authz-matrix.test.js`) covering every route and socket event; `npm audit --audit-level=high`, E2E and least-privilege token in CI; Node 24 LTS; docs updated
+- [ ] Move uploads to object storage (Render's free-tier disk is ephemeral)
+- [ ] Redis adapter + shared state before running more than one server instance
+- [ ] Tighten the CSP `connect-src`/`img-src` to the real API origin once it is fixed
 

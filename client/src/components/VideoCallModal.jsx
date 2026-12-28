@@ -1,13 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Avatar from './Avatar';
 import { getSocket } from '../socket';
-
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+import { loadRtcConfig } from '../utils/rtc';
 
 export default function VideoCallModal({
   callSession, // { mode: 'outgoing' | 'incoming', peer: { _id, username, avatar }, callType: 'audio' | 'video', offer? }
@@ -49,8 +43,8 @@ export default function VideoCallModal({
     }
   }, []);
 
-  const createPeerConnection = useCallback(() => {
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+  const createPeerConnection = useCallback((rtcConfig) => {
+    const pc = new RTCPeerConnection(rtcConfig);
     const socket = getSocket();
 
     pc.onicecandidate = (event) => {
@@ -127,7 +121,7 @@ export default function VideoCallModal({
           localVideoRef.current.srcObject = stream;
         }
 
-        const pc = createPeerConnection();
+        const pc = createPeerConnection(await loadRtcConfig());
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
         const offer = await pc.createOffer();
@@ -183,9 +177,9 @@ export default function VideoCallModal({
       }
     };
 
-    const handleRejected = ({ from }) => {
+    const handleRejected = ({ from, reason }) => {
       if (from !== peerId) return;
-      setErrorMsg('Call declined');
+      setErrorMsg(reason === 'busy' ? 'They are on another call' : 'Call declined');
       setStatus('ended');
       cleanupMediaAndPC();
       setTimeout(onClose, 1200);
@@ -229,7 +223,7 @@ export default function VideoCallModal({
         localVideoRef.current.srcObject = stream;
       }
 
-      const pc = createPeerConnection();
+      const pc = createPeerConnection(await loadRtcConfig());
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
       await pc.setRemoteDescription(new RTCSessionDescription(callSession.offer));

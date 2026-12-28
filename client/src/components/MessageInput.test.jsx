@@ -11,7 +11,7 @@ describe('MessageInput', () => {
     fireEvent.change(textarea, { target: { value: 'Hello team!', selectionStart: 11 } });
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
 
-    expect(onSend).toHaveBeenCalledWith('Hello team!', '', '', '');
+    expect(onSend).toHaveBeenCalledWith('Hello team!', null);
   });
 
   it('shows @mention autocomplete popup and inserts selected username', () => {

@@ -108,7 +108,7 @@ describe('WebConnect REST API Integration Tests', () => {
           name: 'secret',
           description: 'Private room',
           isPrivate: true,
-          password: 'pass123',
+          password: 'pass12345',
         });
       expect(privRes.status).toBe(201);
       expect(privRes.body.isPrivate).toBe(true);
@@ -125,7 +125,7 @@ describe('WebConnect REST API Integration Tests', () => {
       const okRes = await request(app)
         .post(`/api/rooms/${privateRoomId}/verify`)
         .set('Authorization', `Bearer ${user2Token}`)
-        .send({ password: 'pass123' });
+        .send({ password: 'pass12345' });
       expect(okRes.status).toBe(200);
       expect(okRes.body.success).toBe(true);
     });
