@@ -1,57 +1,57 @@
-import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import Logo from './Logo';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import ThemeMenu from './ThemeMenu';
+import SoundToggle from './SoundToggle';
 
 export default function Navbar({ roomName }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login');
   };
 
   return (
-    <nav className="h-16 bg-slate-900/80 backdrop-blur-xl border-b border-slate-700/50 flex items-center justify-between px-4 md:px-6 sticky top-0 z-50">
-      {/* Left: Logo + Room */}
-      <div className="flex items-center gap-3">
+    <nav className="h-14 sticky top-0 z-40 flex items-center justify-between gap-gutter-sm px-gutter-lg sm:px-gutter-xl bg-surface-container/80 backdrop-blur-md border-b border-outline-variant/60">
+      <div className="flex items-center gap-gutter-md min-w-0">
         <button
+          type="button"
           onClick={() => navigate('/lobby')}
-          className="flex items-center gap-2 hover:opacity-90 transition-opacity focus:outline-none"
+          className="rounded hover:opacity-90 transition-opacity cursor-pointer"
+          aria-label="WebConnect home"
         >
           <Logo size="md" />
         </button>
-        {roomName && (
-          <>
-            <span className="text-slate-600">/</span>
-            <span className="text-slate-300 font-medium text-sm truncate max-w-[150px]">
-              # {roomName}
-            </span>
-          </>
-        )}
+        {roomName && <span className="text-body-md text-on-surface-variant truncate"># {roomName}</span>}
       </div>
 
-      {/* Right: User + Logout */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1 sm:gap-gutter-sm shrink-0">
+        <ThemeMenu />
+        <SoundToggle />
         <button
+          type="button"
           onClick={() => navigate('/profile')}
-          className="flex items-center gap-2 hover:bg-slate-800/60 px-2 py-1 rounded-lg transition-colors"
+          className="ml-gutter-xs rounded-full cursor-pointer hover:ring-2 hover:ring-brand-indigo/50 transition-shadow"
+          title="Profile settings"
         >
-          <Avatar user={user} size="md" />
-          <span className="text-slate-300 text-sm font-medium hidden sm:block">{user?.username}</span>
+          <Avatar user={user} size="md" online />
+          <span className="sr-only">{user?.username}</span>
         </button>
         <button
+          type="button"
           onClick={handleLogout}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-slate-400 hover:text-white hover:bg-slate-700/50 rounded-lg transition-all duration-200"
+          aria-label="Logout"
+          title="Logout"
+          className="inline-flex items-center gap-1.5 h-8 px-gutter-md rounded text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-          </svg>
-          <span className="hidden sm:block">Logout</span>
+          <Icon name="logout" className="w-4 h-4" />
+          <span className="hidden sm:inline">Logout</span>
         </button>
       </div>
     </nav>
   );
 }
-

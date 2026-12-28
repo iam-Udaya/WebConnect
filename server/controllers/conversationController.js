@@ -1,32 +1,43 @@
-const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
+const User = require('../models/User');
+const { serverError } = require('../utils/http');
+const { isId, sameId } = require('../utils/validate');
+const { getOrCreateConversation } = require('../utils/conversations');
+const { parsePage, loadHistoryPage, presentMessages } = require('../utils/present');
 
-// @desc  Get or create DM conversation and fetch messages
-// @route GET /api/conversations/:recipientId/messages
+const POPULATE = [
+  { path: 'sender', select: 'username avatar' },
+  { path: 'readBy.user', select: 'username avatar' },
+  { path: 'reactions.users', select: 'username avatar' },
+];
+
+// @desc  Get or create DM conversation and fetch a page of messages (newest page first)
+// @route GET /api/conversations/:recipientId/messages?before=<messageId>&limit=<n>
+// Only ever returns the conversation between the caller and recipientId.
 const getDMMessages = async (req, res) => {
   try {
     const { recipientId } = req.params;
     const userId = req.user._id;
 
-    // Find existing conversation between user and recipient
-    let conversation = await Conversation.findOne({
-      participants: { $all: [userId, recipientId] },
-    });
-
-    if (!conversation) {
-      conversation = await Conversation.create({
-        participants: [userId, recipientId],
-      });
+    if (!isId(recipientId) || sameId(recipientId, userId)) {
+      return res.status(400).json({ message: 'Invalid recipient' });
+    }
+    const page = parsePage(req.query);
+    if (page.error) return res.status(400).json({ message: page.error });
+    if (!(await User.exists({ _id: recipientId }))) {
+      return res.status(404).json({ message: 'User not found' });
     }
 
-    const messages = await Message.find({ conversation: conversation._id })
-      .populate('sender', 'username avatar')
-      .sort({ createdAt: 1 })
-      .limit(100);
+    const conversation = await getOrCreateConversation(userId, recipientId);
+    const messages = await loadHistoryPage(Message, { conversation: conversation._id }, page, POPULATE);
 
-    res.json({ conversationId: conversation._id, messages });
+    res.json({
+      conversationId: conversation._id,
+      messages: presentMessages(messages, userId),
+      hasMore: messages.length === page.limit,
+    });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return serverError(res, error);
   }
 };
 

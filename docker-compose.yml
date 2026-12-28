@@ -1,0 +1,58 @@
+# Secrets come from a root-level .env file (copy .env.example -> .env).
+# Compose refuses to start if a required secret is missing.
+services:
+  # MongoDB Service: authentication on, NOT published to the host network.
+  # The server reaches it over the private compose network as "mongodb".
+  mongodb:
+    image: mongo:7.0
+    container_name: webconnect-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?Set MONGO_ROOT_USER in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - webconnect-net
+
+  # Express Backend Service
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: webconnect-server
+    restart: unless-stopped
+    # Bound to localhost only; put a TLS-terminating reverse proxy in front for public access.
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGO_URI: mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongodb:27017/webconnect?authSource=admin
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:5173}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (48+ random bytes)}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-30}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:?Set PUBLIC_API_URL in .env (public https URL of the API)}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      # local = the uploads-data volume below; supabase = a private Supabase Storage bucket.
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+      SUPABASE_BUCKET: ${SUPABASE_BUCKET:-webconnect-uploads}
+    depends_on:
+      - mongodb
+    volumes:
+      - uploads-data:/app/uploads
+    networks:
+      - webconnect-net
+
+networks:
+  webconnect-net:
+    driver: bridge
+
+volumes:
+  mongo-data:
+  uploads-data:

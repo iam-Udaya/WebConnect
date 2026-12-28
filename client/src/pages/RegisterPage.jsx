@@ -2,7 +2,37 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/axios';
-import Logo from '../components/Logo';
+import AuthLayout, { Field, FormError, PasswordField, Spinner } from '../components/AuthLayout';
+import { btn } from '../ui/styles';
+
+const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,32}$/;
+
+function usernameProblem(name) {
+  if (!name) return '';
+  if (/\s/.test(name)) return 'Spaces are not allowed in usernames.';
+  const bad = [...new Set(name.replace(/[a-zA-Z0-9_.-]/g, ''))];
+  if (bad.length) return `${bad.map((c) => `"${c}"`).join(', ')} ${bad.length > 1 ? 'are' : 'is'} not allowed in usernames.`;
+  if (name.length > 32) return 'Usernames can be at most 32 characters.';
+  return '';
+}
+
+/** 0-4: length plus variety of character classes. */
+function passwordStrength(pw) {
+  if (!pw) return 0;
+  let score = pw.length >= 8 ? 1 : 0;
+  if (pw.length >= 12) score += 1;
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
+  if (classes >= 2) score += 1;
+  if (classes >= 3 && pw.length >= 10) score += 1;
+  return Math.min(4, score);
+}
+const STRENGTH = [
+  { label: 'Too short', color: 'bg-danger', text: 'text-danger' },
+  { label: 'Weak', color: 'bg-danger', text: 'text-danger' },
+  { label: 'Fair', color: 'bg-warning', text: 'text-warning' },
+  { label: 'Good', color: 'bg-brand-indigo', text: 'text-brand-indigo' },
+  { label: 'Strong', color: 'bg-online', text: 'text-online' },
+];
 
 export default function RegisterPage() {
   const { login } = useAuth();
@@ -11,8 +41,7 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleChange = (e) =>
-    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  const handleChange = (e) => setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -20,90 +49,92 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/register', form);
-      login({ _id: data._id, username: data.username, email: data.email }, data.token);
+      login(data, data.accessToken);
       navigate('/lobby');
     } catch (err) {
-      setError(
-        err.response?.data?.message || err.message || 'Server connection error. Please try again.'
-      );
+      setError(err.response?.data?.message || err.message || 'Server connection error. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950/40 to-slate-900 px-4 select-none">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="text-center mb-8 flex flex-col items-center">
-          <Logo size="lg" />
-          <p className="text-slate-400 mt-2 text-sm">Create your free account</p>
-        </div>
+  const nameError = usernameProblem(form.username);
+  const strength = passwordStrength(form.password);
+  const s = STRENGTH[strength];
 
-        {/* Card */}
-        <div className="bg-slate-800/60 backdrop-blur-xl border border-slate-700/50 rounded-2xl p-8 shadow-2xl">
-          {error && (
-            <div className="mb-4 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-sm">
-              {error}
+  return (
+    <AuthLayout
+      subtitle="Create your account"
+      footer={
+        <>
+          Already have an account?
+          <Link to="/login" className="ml-1 text-label-md text-on-primary-container hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <FormError>{error}</FormError>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
+        <Field
+          id="reg-username"
+          label="Username"
+          type="text"
+          name="username"
+          value={form.username}
+          onChange={handleChange}
+          required
+          minLength={3}
+          maxLength={32}
+          pattern="[a-zA-Z0-9_.\-]{3,32}"
+          title="3-32 characters: letters, numbers, dot, dash or underscore"
+          autoComplete="username"
+          placeholder="your_username"
+          hint="3–32 characters: letters, numbers, dot, dash or underscore"
+          error={nameError}
+        />
+        <Field
+          id="reg-email"
+          label="Email"
+          type="email"
+          name="email"
+          value={form.email}
+          onChange={handleChange}
+          required
+          autoComplete="email"
+          placeholder="you@company.com"
+        />
+        <PasswordField
+          id="reg-password"
+          label="Password"
+          name="password"
+          value={form.password}
+          onChange={handleChange}
+          required
+          minLength={8}
+          maxLength={72}
+          autoComplete="new-password"
+          placeholder="Create a strong password"
+          hint="8–72 characters"
+        >
+          {form.password && (
+            <div className="flex items-center gap-gutter-sm mt-1" aria-live="polite">
+              <div className="flex-1 grid grid-cols-4 gap-1.5 h-1.5" aria-hidden="true">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className={`rounded-full ${i <= strength ? s.color : 'bg-surface-high'}`} />
+                ))}
+              </div>
+              <span className={`text-label-sm ${s.text}`}>{s.label}</span>
             </div>
           )}
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">Username</label>
-              <input
-                type="text"
-                name="username"
-                value={form.username}
-                onChange={handleChange}
-                required
-                minLength={3}
-                placeholder="your_username"
-                className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">Email</label>
-              <input
-                type="email"
-                name="email"
-                value={form.email}
-                onChange={handleChange}
-                required
-                placeholder="you@example.com"
-                className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">Password</label>
-              <input
-                type="password"
-                name="password"
-                value={form.password}
-                onChange={handleChange}
-                required
-                minLength={6}
-                placeholder="Min. 6 characters"
-                className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl transition-all duration-200 shadow-lg shadow-indigo-600/25 hover:shadow-indigo-500/40 text-sm"
-            >
-              {loading ? 'Creating account...' : 'Create Account'}
-            </button>
-          </form>
-
-          <p className="text-center text-slate-400 text-sm mt-6">
-            Already have an account?{' '}
-            <Link to="/login" className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors">
-              Sign in
-            </Link>
-          </p>
+        </PasswordField>
+        <div className="pt-gutter-xs">
+          <button type="submit" disabled={loading || (form.username && !USERNAME_RE.test(form.username) && !!nameError)} className={`w-full ${btn.primary}`}>
+            {loading && <Spinner />}
+            {loading ? 'Creating account…' : 'Create account'}
+          </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </AuthLayout>
   );
 }

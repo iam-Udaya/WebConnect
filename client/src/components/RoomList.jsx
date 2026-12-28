@@ -1,6 +1,35 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import Logo from './Logo';
+import Modal from './Modal';
+import ThemeMenu from './ThemeMenu';
+import SoundToggle from './SoundToggle';
+import { Field, FormError, PasswordField, Spinner } from './AuthLayout';
+import { btn, unreadBadge } from '../ui/styles';
+
+const EMPTY_FORM = { name: '', description: '', isPrivate: false, password: '' };
+
+const itemClass = (active) =>
+  `relative w-full flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-left text-body-md transition-colors duration-state-change cursor-pointer ${
+    active
+      ? 'bg-surface-container text-on-surface font-medium after:absolute after:right-0 after:top-1 after:bottom-1 after:w-0.5 after:rounded-full after:bg-brand-indigo'
+      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container/60'
+  }`;
+
+const countLabel = (n) => (n > 99 ? '99+' : n);
+
+function SectionHeader({ children, action }) {
+  return (
+    <div className="px-gutter-lg pt-gutter-lg pb-gutter-xs flex items-center justify-between">
+      <h2 className="text-label-sm uppercase tracking-wider text-on-surface-variant">{children}</h2>
+      {action}
+    </div>
+  );
+}
 
 export default function RoomList({
   rooms = [],
@@ -11,46 +40,35 @@ export default function RoomList({
   onRoomCreated,
   onlineUsers = {},
   unreadCounts = {},
+  connectionStatus = 'connected',
 }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
 
-  // Password verification modal state
   const [selectedPrivateRoom, setSelectedPrivateRoom] = useState(null);
   const [joinPassword, setJoinPassword] = useState('');
   const [joinError, setJoinError] = useState('');
   const [verifying, setVerifying] = useState(false);
 
-  // Create Room modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createForm, setCreateForm] = useState({ name: '', description: '', isPrivate: false, password: '' });
+  const [createForm, setCreateForm] = useState(EMPTY_FORM);
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    api.get('/auth/users')
-      .then(({ data }) => setUsers(data))
-      .catch(console.error);
+    api.get('/auth/users').then(({ data }) => setUsers(data)).catch(console.error);
   }, []);
 
-  // Collect all online user IDs across room tracking
-  const allOnlineUserIds = new Set(
-    Object.values(onlineUsers)
-      .flat()
-      .map((u) => u.userId)
-  );
-
-  const filteredRooms = rooms.filter((r) =>
-    r.name.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const filteredUsers = users.filter((u) =>
-    u.username.toLowerCase().includes(search.toLowerCase())
-  );
+  const allOnlineUserIds = new Set(Object.values(onlineUsers).flat().map((u) => u.userId));
+  const q = search.trim().toLowerCase();
+  const filteredRooms = rooms.filter((r) => r.name.toLowerCase().includes(q));
+  const filteredUsers = users.filter((u) => u.username.toLowerCase().includes(q));
 
   const handleRoomClick = (room) => {
-    const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-    if (room.isPrivate && !unlocked.includes(room._id)) {
+    // Access is decided by the server (room.hasAccess); this only picks the UI path.
+    if (room.isPrivate && !room.hasAccess) {
       setSelectedPrivateRoom(room);
       setJoinPassword('');
       setJoinError('');
@@ -62,19 +80,11 @@ export default function RoomList({
   const handleVerifyPassword = async (e) => {
     e.preventDefault();
     if (!joinPassword) return setJoinError('Password is required');
-
     setVerifying(true);
     setJoinError('');
     try {
       await api.post(`/rooms/${selectedPrivateRoom._id}/verify`, { password: joinPassword });
-
-      // Save unlocked state in session
-      const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-      if (!unlocked.includes(selectedPrivateRoom._id)) {
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, selectedPrivateRoom._id]));
-      }
-
-      const targetRoom = selectedPrivateRoom;
+      const targetRoom = { ...selectedPrivateRoom, hasAccess: true };
       setSelectedPrivateRoom(null);
       onSelectRoom(targetRoom);
     } catch (err) {
@@ -87,29 +97,16 @@ export default function RoomList({
   const handleCreateRoomSubmit = async (e) => {
     e.preventDefault();
     setCreateError('');
-
-    if (createForm.isPrivate && (!createForm.password || createForm.password.trim().length < 3)) {
-      return setCreateError('Private rooms require a password of at least 3 characters');
+    if (createForm.isPrivate && (!createForm.password || createForm.password.trim().length < 8)) {
+      return setCreateError('Private rooms require a password of at least 8 characters');
     }
-
     setCreating(true);
     try {
       const { data } = await api.post('/rooms', createForm);
-
-      // Auto unlock room for creator
-      if (data.isPrivate) {
-        const unlocked = JSON.parse(sessionStorage.getItem('unlockedRooms') || '[]');
-        sessionStorage.setItem('unlockedRooms', JSON.stringify([...unlocked, data._id]));
-      }
-
-      setCreateForm({ name: '', description: '', isPrivate: false, password: '' });
+      setCreateForm(EMPTY_FORM);
       setShowCreateModal(false);
-
-      if (onRoomCreated) {
-        onRoomCreated(data);
-      } else {
-        onSelectRoom(data);
-      }
+      if (onRoomCreated) onRoomCreated(data);
+      else onSelectRoom(data);
     } catch (err) {
       setCreateError(err.response?.data?.message || 'Failed to create room');
     } finally {
@@ -117,296 +114,216 @@ export default function RoomList({
     }
   };
 
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  const status = {
+    connected: { text: 'Online', cls: 'text-online' },
+    connecting: { text: 'Connecting…', cls: 'text-warning' },
+    reconnecting: { text: 'Reconnecting…', cls: 'text-warning' },
+    offline: { text: 'Offline', cls: 'text-on-surface-variant' },
+  }[connectionStatus] || { text: 'Online', cls: 'text-online' };
+
   return (
-    <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col overflow-hidden flex-shrink-0 select-none">
-      {/* Create New Room Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <span>➕</span> Create New Room
-              </h3>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="text-slate-400 hover:text-white text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            {createError && (
-              <div className="mb-4 px-4 py-2.5 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-medium">
-                {createError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateRoomSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Room Name *</label>
-                <input
-                  type="text"
-                  value={createForm.name}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, name: e.target.value }))}
-                  required
-                  maxLength={30}
-                  placeholder="e.g. general, dev-talk, gaming"
-                  className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Description <span className="text-slate-500">(optional)</span></label>
-                <input
-                  type="text"
-                  value={createForm.description}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, description: e.target.value }))}
-                  maxLength={100}
-                  placeholder="What's this room about?"
-                  className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="modalIsPrivate"
-                  checked={createForm.isPrivate}
-                  onChange={(e) => setCreateForm((p) => ({ ...p, isPrivate: e.target.checked }))}
-                  className="w-4 h-4 rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
-                <label htmlFor="modalIsPrivate" className="text-xs text-slate-300 cursor-pointer">
-                  Private Room (Password Protected)
-                </label>
-              </div>
-
-              {createForm.isPrivate && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Room Password *</label>
-                  <input
-                    type="password"
-                    value={createForm.password}
-                    onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
-                    required={createForm.isPrivate}
-                    minLength={3}
-                    placeholder="Set password for room members"
-                    className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                  />
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl disabled:opacity-50 flex items-center gap-2"
-                >
-                  {creating ? 'Creating...' : 'Create Room'}
-                </button>
-              </div>
-            </form>
-          </div>
+    <aside className="w-[280px] h-full bg-surface-low border-r border-outline-variant/60 flex flex-col overflow-hidden shrink-0">
+      {/* Brand */}
+      <div className="h-14 shrink-0 px-gutter-lg flex items-center justify-between border-b border-outline-variant/60">
+        <Logo size="sm" />
+        <div className="flex items-center">
+          <ThemeMenu compact />
+          <button type="button" onClick={() => navigate('/lobby')} className={btn.icon} title="All rooms" aria-label="All rooms">
+            <Icon name="grid" className="w-[18px] h-[18px]" />
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* Private Room Password Modal */}
-      {selectedPrivateRoom && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 text-lg">
-                🔒
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-white">Private Room</h3>
-                <p className="text-slate-400 text-xs">Enter password to join #{selectedPrivateRoom.name}</p>
-              </div>
-            </div>
-
-            {joinError && (
-              <div className="mb-4 px-4 py-2.5 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-medium">
-                {joinError}
-              </div>
-            )}
-
-            <form onSubmit={handleVerifyPassword} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Room Password</label>
-                <input
-                  type="password"
-                  value={joinPassword}
-                  onChange={(e) => setJoinPassword(e.target.value)}
-                  placeholder="Enter password"
-                  required
-                  className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPrivateRoom(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={verifying}
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl disabled:opacity-50 flex items-center gap-2"
-                >
-                  {verifying ? 'Verifying...' : 'Unlock Room'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Search Input */}
-      <div className="p-3 border-b border-slate-800">
-        <div className="relative">
+      {/* Search */}
+      <div className="px-gutter-md pt-gutter-md">
+        <label className="relative block">
+          <span className="sr-only">Search rooms or users</span>
+          <Icon name="search" className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
           <input
-            type="text"
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search rooms or users..."
-            className="w-full pl-8 pr-3 py-1.5 bg-slate-800/80 border border-slate-700/70 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            placeholder="Search rooms or users…"
+            className="w-full pl-8 pr-gutter-sm py-1.5 rounded bg-surface-lowest/80 border border-outline-variant/70 text-body-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-brand-indigo focus:ring-2 focus:ring-brand-indigo/30 transition-colors duration-state-change"
           />
-          <svg
-            className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-            />
-          </svg>
-        </div>
+        </label>
       </div>
 
-      <div className="flex-1 overflow-y-auto py-2 space-y-4">
-        {/* Rooms Section */}
-        <div>
-          <div className="px-4 py-1.5 flex items-center justify-between">
-            <h2 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              Rooms ({filteredRooms.length})
-            </h2>
+      <nav className="flex-1 overflow-y-auto pb-gutter-md" aria-label="Rooms and direct messages">
+        <SectionHeader
+          action={
             <button
-              onClick={() => { setShowCreateModal(true); setCreateError(''); }}
-              className="text-indigo-400 hover:text-indigo-300 text-xs font-semibold flex items-center gap-1 hover:bg-indigo-500/10 px-2 py-0.5 rounded transition-colors"
-              title="Create another room"
+              type="button"
+              onClick={() => {
+                setShowCreateModal(true);
+                setCreateError('');
+              }}
+              className="inline-flex items-center justify-center w-6 h-6 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
+              title="Create room"
+              aria-label="Create room"
             >
-              <span>+</span> New
+              <Icon name="plus" className="w-4 h-4" />
             </button>
-          </div>
-          <div className="space-y-0.5 mt-1">
-            {filteredRooms.length === 0 ? (
-              <p className="px-4 py-2 text-slate-500 text-xs italic">No rooms found</p>
-            ) : (
-              filteredRooms.map((room) => {
-                const isActive = room._id === activeRoomId;
-                const usersInRoom = onlineUsers[room._id]?.length || 0;
-                const unread = unreadCounts[room._id] || 0;
-
-                return (
-                  <button
-                    key={room._id}
-                    onClick={() => handleRoomClick(room)}
-                    className={`w-full text-left px-4 py-2 flex items-center justify-between transition-all duration-150 group relative ${
-                      isActive
-                        ? 'bg-indigo-600/20 text-indigo-300 font-semibold border-r-2 border-indigo-500'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-slate-500 group-hover:text-slate-300 text-sm">
-                        {room.isPrivate ? '🔒' : '#'}
-                      </span>
-                      <span className="text-xs truncate">{room.name}</span>
-                    </div>
-
-                    {unread > 0 && !isActive ? (
-                      <span className="flex-shrink-0 text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded-full font-bold min-w-[18px] text-center shadow-sm shadow-red-500/40 animate-pulse">
-                        {unread > 99 ? '99+' : unread}
-                      </span>
-                    ) : usersInRoom > 0 ? (
-                      <span className="flex-shrink-0 text-[10px] bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-1.5 py-0.5 rounded-full font-medium">
-                        {usersInRoom}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
+          }
+        >
+          Rooms
+        </SectionHeader>
+        <div className="px-gutter-sm flex flex-col gap-0.5">
+          {filteredRooms.length === 0 ? (
+            <p className="px-gutter-sm py-1.5 text-body-sm text-on-surface-variant italic">No rooms found</p>
+          ) : (
+            filteredRooms.map((room) => {
+              const isActive = room._id === activeRoomId;
+              const usersInRoom = onlineUsers[room._id]?.length || 0;
+              const unread = unreadCounts[room._id] || 0;
+              return (
+                <button key={room._id} type="button" onClick={() => handleRoomClick(room)} className={itemClass(isActive)} aria-current={isActive ? 'page' : undefined}>
+                  <Icon name={room.isPrivate ? 'lock' : 'hash'} className={`w-4 h-4 ${isActive ? 'text-brand-indigo' : 'text-on-surface-variant'}`} />
+                  <span className="flex-1 truncate">{room.name}</span>
+                  {unread > 0 && !isActive ? (
+                    <span className={unreadBadge} aria-label={`${unread} unread`}>
+                      {countLabel(unread)}
+                    </span>
+                  ) : usersInRoom > 0 ? (
+                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-primary-container text-on-primary-container text-label-sm tabular-nums inline-flex items-center justify-center" title={`${usersInRoom} online`}>
+                      {usersInRoom}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
         </div>
 
-        {/* Direct Messages Section */}
-        <div>
-          <div className="px-4 py-1.5 flex items-center justify-between">
-            <h2 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              Direct Messages ({filteredUsers.length})
-            </h2>
-          </div>
-          <div className="space-y-0.5 mt-1">
-            {filteredUsers.length === 0 ? (
-              <p className="px-4 py-2 text-slate-500 text-xs italic">No users found</p>
-            ) : (
-              filteredUsers.map((u) => {
-                const isOnline = allOnlineUserIds.has(u._id);
-                const isActive = u._id === activeUserId;
-                const unread = unreadCounts[u._id] || 0;
-
-                return (
-                  <button
-                    key={u._id}
-                    onClick={() => onSelectUser && onSelectUser(u)}
-                    className={`w-full text-left px-4 py-2 flex items-center justify-between transition-all duration-150 group ${
-                      isActive
-                        ? 'bg-indigo-600/20 text-indigo-300 font-semibold border-r-2 border-indigo-500'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="relative flex-shrink-0">
-                        <Avatar user={u} size="xs" />
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-900 ${
-                            isOnline ? 'bg-emerald-400' : 'bg-slate-600'
-                          }`}
-                        />
-                      </div>
-                      <span className="text-xs truncate">{u.username}</span>
-                    </div>
-
-                    {unread > 0 && !isActive ? (
-                      <span className="text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded-full font-bold min-w-[18px] text-center shadow-sm shadow-red-500/40 animate-pulse">
-                        {unread > 99 ? '99+' : unread}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-slate-500 font-normal">
-                        {isOnline ? 'online' : 'offline'}
-                      </span>
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
+        <div className="mt-gutter-md border-t border-outline-variant/60" />
+        <SectionHeader>Direct messages</SectionHeader>
+        <div className="px-gutter-sm flex flex-col gap-0.5">
+          {filteredUsers.length === 0 ? (
+            <p className="px-gutter-sm py-1.5 text-body-sm text-on-surface-variant italic">No users found</p>
+          ) : (
+            filteredUsers.map((u) => {
+              const isOnline = allOnlineUserIds.has(u._id);
+              const isActive = u._id === activeUserId;
+              const unread = unreadCounts[u._id] || 0;
+              return (
+                <button key={u._id} type="button" onClick={() => onSelectUser && onSelectUser(u)} className={itemClass(isActive)} aria-current={isActive ? 'page' : undefined}>
+                  <Avatar user={u} size="sm" online={isOnline} />
+                  <span className="flex-1 truncate">{u.username}</span>
+                  <span className="sr-only">{isOnline ? 'online' : 'offline'}</span>
+                  {unread > 0 && !isActive && (
+                    <span className={unreadBadge} aria-label={`${unread} unread`}>
+                      {countLabel(unread)}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
         </div>
+      </nav>
+
+      {/* Current user */}
+      <div className="shrink-0 h-14 px-gutter-md flex items-center gap-gutter-sm border-t border-outline-variant/60">
+        <button type="button" onClick={() => navigate('/profile')} className="flex-1 min-w-0 flex items-center gap-gutter-sm rounded p-1 -m-1 hover:bg-surface-container cursor-pointer text-left" title="Profile settings">
+          <Avatar user={user} size="md" online={connectionStatus === 'connected'} />
+          <span className="min-w-0">
+            <span className="block text-label-md text-on-surface truncate">{user?.username}</span>
+            <span className={`block text-label-sm ${status.cls}`}>{status.text}</span>
+          </span>
+        </button>
+        <SoundToggle />
+        <button type="button" onClick={handleLogout} className={btn.icon} title="Logout" aria-label="Logout">
+          <Icon name="logout" className="w-[18px] h-[18px]" />
+        </button>
       </div>
+
+      {showCreateModal && (
+        <Modal title="Create room" description="Public rooms are open to everyone. Private rooms need a password." icon="plus" onClose={() => setShowCreateModal(false)}>
+          <FormError>{createError}</FormError>
+          <form onSubmit={handleCreateRoomSubmit} className="flex flex-col gap-gutter-md">
+            <Field
+              id="sidebar-room-name"
+              label="Room name"
+              type="text"
+              value={createForm.name}
+              onChange={(e) => setCreateForm((p) => ({ ...p, name: e.target.value }))}
+              required
+              maxLength={30}
+              placeholder="e.g. general, dev-talk, gaming"
+            />
+            <Field
+              id="sidebar-room-description"
+              label="Description (optional)"
+              type="text"
+              value={createForm.description}
+              onChange={(e) => setCreateForm((p) => ({ ...p, description: e.target.value }))}
+              maxLength={100}
+              placeholder="What's this room about?"
+            />
+            <label className="flex items-center gap-gutter-sm cursor-pointer text-body-md text-on-surface">
+              <input
+                type="checkbox"
+                checked={createForm.isPrivate}
+                onChange={(e) => setCreateForm((p) => ({ ...p, isPrivate: e.target.checked }))}
+                className="w-4 h-4 rounded-sm accent-[var(--color-brand-indigo)]"
+              />
+              Private room (password protected)
+            </label>
+            {createForm.isPrivate && (
+              <PasswordField
+                id="sidebar-room-password"
+                label="Room password"
+                value={createForm.password}
+                onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+              />
+            )}
+            <div className="flex justify-end gap-gutter-sm pt-gutter-xs">
+              <button type="button" onClick={() => setShowCreateModal(false)} className={btn.ghost}>
+                Cancel
+              </button>
+              <button type="submit" disabled={creating} className={btn.primarySm}>
+                {creating && <Spinner className="h-3.5 w-3.5" />}
+                {creating ? 'Creating…' : 'Create room'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {selectedPrivateRoom && (
+        <Modal title="Private room" description={`Enter the password to join #${selectedPrivateRoom.name}`} icon="lock" iconTone="warning" onClose={() => setSelectedPrivateRoom(null)}>
+          <FormError>{joinError}</FormError>
+          <form onSubmit={handleVerifyPassword} className="flex flex-col gap-gutter-md">
+            <PasswordField
+              id="sidebar-join-password"
+              label="Room password"
+              value={joinPassword}
+              onChange={(e) => setJoinPassword(e.target.value)}
+              placeholder="Enter password"
+              autoComplete="current-password"
+              required
+            />
+            <div className="flex justify-end gap-gutter-sm">
+              <button type="button" onClick={() => setSelectedPrivateRoom(null)} className={btn.ghost}>
+                Cancel
+              </button>
+              <button type="submit" disabled={verifying} className={btn.primarySm}>
+                {verifying && <Spinner className="h-3.5 w-3.5" />}
+                {verifying ? 'Verifying…' : 'Unlock room'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </aside>
   );
 }
