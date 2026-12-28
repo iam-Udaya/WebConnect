@@ -63,19 +63,6 @@ const STORED_NAME_RE = /^(file|avatar)-[A-Za-z0-9-]+\.[a-z0-9]{2,5}$/;
 /** Random, unguessable stored filename. The extension comes from the verified type, never the user. */
 const randomStoredName = (prefix, ext) => `${prefix}-${crypto.randomBytes(16).toString('hex')}${ext}`;
 
-const storedPath = (storedName) => {
-  if (!STORED_NAME_RE.test(storedName)) throw new Error('Invalid stored file name');
-  return path.join(UPLOAD_DIR, storedName);
-};
-
-async function unlinkQuietly(storedName) {
-  try {
-    await fs.promises.unlink(storedPath(storedName));
-  } catch (err) {
-    if (err.code !== 'ENOENT') console.warn(`⚠️ Could not delete upload ${storedName}: ${err.message}`);
-  }
-}
-
 /* ---------------------------- content sniffing ---------------------------- */
 
 /** Canonical type for each allowed extension. */
@@ -166,7 +153,6 @@ module.exports = {
   verifyFileSignature,
   avatarUrlFor,
   randomStoredName,
-  storedPath,
-  unlinkQuietly,
+  STORED_NAME_RE,
   detectFileType,
 };

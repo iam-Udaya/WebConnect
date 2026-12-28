@@ -16,6 +16,7 @@ const fileRoutes = require('./routes/fileRoutes');
 const rtcRoutes = require('./routes/rtcRoutes');
 const { serveSignedFile, serveAvatar } = require('./controllers/fileController');
 const { migrateLegacyAttachments, startUploadCleanup } = require('./utils/maintenance');
+const { getStorage } = require('./utils/storage');
 const socketHandler = require('./socket/socketHandler');
 const User = require('./models/User');
 const Room = require('./models/Room');
@@ -277,11 +278,21 @@ socketHandler(io);
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {
   assertSecureConfig();
-  server.listen(PORT, () => {
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
-    connectDB();
-    startUploadCleanup();
-  });
+  const storage = getStorage();
+  storage
+    .init()
+    .then(() => {
+      console.log(`🗄️  File storage: ${storage.name}${storage.bucket ? ` (bucket "${storage.bucket}")` : ''}`);
+      server.listen(PORT, () => {
+        console.log(`🚀 Server running on http://localhost:${PORT}`);
+        connectDB();
+        startUploadCleanup();
+      });
+    })
+    .catch((err) => {
+      console.error(`❌ File storage is not ready: ${err.message}`);
+      process.exit(1);
+    });
 }
 
 module.exports = { app, server, io, connectDB, dbStatus };

@@ -25,6 +25,15 @@ services:
       # PUBLIC_API_URL defaults to Render's RENDER_EXTERNAL_URL; set it if you use a custom domain.
       - key: TRUST_PROXY
         value: 1
+      # Render's disk is wiped on every deploy, so keep uploads in Supabase Storage.
+      - key: STORAGE_DRIVER
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: webconnect-uploads
 
   # Frontend Static Site
   - type: web

@@ -1,17 +1,14 @@
 /**
  * Upload pipeline:  enforceQuota -> multer (whitelisted extension, size cap,
- * random stored name) -> verifyUpload (magic bytes, post-quota) -> controller.
+ * random stored name, written to a staging folder) -> verifyUpload (magic bytes,
+ * post-quota, then saved to storage: local disk or Supabase) -> controller.
  */
 const multer = require('multer');
+const fs = require('fs');
 const path = require('path');
 const Upload = require('../models/Upload');
-const {
-  UPLOAD_DIR,
-  TYPES,
-  randomStoredName,
-  detectFileType,
-  unlinkQuietly,
-} = require('../utils/files');
+const { TYPES, randomStoredName, detectFileType } = require('../utils/files');
+const { getStorage, STAGING_DIR } = require('../utils/storage');
 
 const MB = 1024 * 1024;
 const ATTACHMENT_MAX_BYTES = 10 * MB;
@@ -56,7 +53,7 @@ const enforceQuota = async (req, res, next) => {
 function makeMulter({ prefix, allowedExtensions, maxBytes }) {
   return multer({
     storage: multer.diskStorage({
-      destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+      destination: (req, file, cb) => cb(null, STAGING_DIR),
       // Never use the client's filename on disk.
       filename: (req, file, cb) => cb(null, randomStoredName(prefix, extOf(file.originalname))),
     }),
@@ -89,22 +86,34 @@ const avatarMulter = makeMulter({ prefix: 'avatar', allowedExtensions: AVATAR_EX
  * After multer: the bytes must match the extension (the client's Content-Type is ignored),
  * and the file must fit the remaining quota. Records the Upload and sets req.upload.
  */
+const discardStaged = async (file) => {
+  try {
+    await fs.promises.unlink(file.path);
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.warn(`⚠️ Could not delete staged upload: ${err.message}`);
+  }
+};
+
 const verifyUpload = (kind) => async (req, res, next) => {
   const file = req.file;
   if (!file) return next(clientError('No file uploaded'));
+  let saved = false;
   try {
     const ext = extOf(file.originalname);
     const detected = await detectFileType(file.path, ext);
     if (!detected || (kind === 'avatar' && detected.kind !== 'image')) {
-      await unlinkQuietly(file.filename);
+      await discardStaged(file);
       return next(clientError("The file's contents do not match its type."));
     }
 
     const usage = req.uploadUsage || { bytes: 0, files: 0 };
     if (usage.bytes + file.size > DAILY_QUOTA_BYTES) {
-      await unlinkQuietly(file.filename);
+      await discardStaged(file);
       return next(clientError('Daily upload limit reached. Try again tomorrow.', 429));
     }
+
+    await getStorage().save(file.filename, file.path, detected.mime);
+    saved = true;
 
     req.upload = await Upload.create({
       owner: req.user._id,
@@ -116,7 +125,8 @@ const verifyUpload = (kind) => async (req, res, next) => {
     });
     return next();
   } catch (err) {
-    await unlinkQuietly(file.filename);
+    if (saved) await getStorage().remove(file.filename);
+    else await discardStaged(file);
     return next(err);
   }
 };

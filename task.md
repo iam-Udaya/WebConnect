@@ -174,12 +174,12 @@
 - [ ] **Database & Media Storage Scaling**
   - [x] Add MongoDB compound indexes (`{ room, parentMessage, _id: -1 }`, `{ conversation, parentMessage, _id: -1 }`)
   - [x] Replace `.limit(100)` message loading with cursor-based pagination ("Load older messages")
-  - [ ] Migrate local disk Multer uploads (`server/uploads/`) to Cloudflare R2 / AWS S3 object storage
+  - [x] Move uploads to object storage: `STORAGE_DRIVER=supabase` keeps them in a private Supabase Storage bucket, still served through the API's signed links; `npm run migrate-uploads` copies existing files
 - [ ] **WebRTC & Production Deployment**
   - [x] TURN support via server-minted, expiring credentials (`GET /api/rtc/ice-servers`); set `TURN_URLS` + `TURN_SECRET` to enable
   - [ ] Provision an actual TURN server (coturn / managed provider)
   - [ ] Deploy frontend to Vercel (`client/vercel.json`) and backend to Render/Railway with HTTPS
-  - [ ] Provision managed MongoDB Atlas, Upstash Redis, and R2 bucket in production environment variables
+  - [ ] Provision managed MongoDB Atlas, Upstash Redis, and the Supabase project in production environment variables
 
 ---
 
@@ -189,7 +189,7 @@
 - [x] **Phase 2, abuse resistance**: server-issued upload ids, private signed and expiring file links, content sniffing, upload quotas and cleanup, socket rate limits and connection caps, bounded whiteboard, validated WebRTC payloads, proxy-aware config
 - [x] **Phase 3, correctness and hardening**: revocable short-lived sessions with a rotating refresh cookie, paginated history, thread fixes, unread badges, read-receipt loop fix, acknowledgements, one DM per pair, server-side call state, room-name rules, starred privacy, CSP, safe test DB defaults
 - [x] **Phase 4, keep it fixed**: access-denied matrix (`server/tests/authz-matrix.test.js`) covering every route and socket event; `npm audit --audit-level=high`, E2E and least-privilege token in CI; Node 24 LTS; docs updated
-- [ ] Move uploads to object storage (Render's free-tier disk is ephemeral)
+- [x] Move uploads to object storage (private Supabase bucket, server stays the gatekeeper)
 - [ ] Redis adapter + shared state before running more than one server instance
 - [ ] Tighten the CSP `connect-src`/`img-src` to the real API origin once it is fixed
 

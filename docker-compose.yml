@@ -37,6 +37,11 @@ services:
       TURN_SECRET: ${TURN_SECRET:-}
       PUBLIC_API_URL: ${PUBLIC_API_URL:?Set PUBLIC_API_URL in .env (public https URL of the API)}
       TRUST_PROXY: ${TRUST_PROXY:-1}
+      # local = the uploads-data volume below; supabase = a private Supabase Storage bucket.
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+      SUPABASE_BUCKET: ${SUPABASE_BUCKET:-webconnect-uploads}
     depends_on:
       - mongodb
     volumes:

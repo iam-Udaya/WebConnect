@@ -214,8 +214,9 @@ On Render, Vercel or any reverse proxy, `app.set('trust proxy', 1)` is missing:
 
 **Fix:** `app.set('trust proxy', 1)` when `NODE_ENV=production`. Build file URLs from a configured `PUBLIC_API_URL`, or store relative paths and resolve them on the client.
 
-### M7. Uploads disappear on Render free tier · ⏳ Open (needs object storage)
+### M7. Uploads disappear on Render free tier · ✅ Fixed (`STORAGE_DRIVER=supabase`)
 `render.yaml` uses `plan: free`, which has an ephemeral disk. Every deploy or restart deletes `uploads/`, and every avatar and attachment becomes a broken link. This is the practical reason to move to S3/R2 (Tier 5).
+**Done:** uploads can live in a private Supabase Storage bucket (`STORAGE_DRIVER=supabase`, the default in `render.yaml`). Browsers never see a storage URL; the API still serves every file through its signed links and access checks. The server creates the bucket as private, limited to the allowed file types and 10 MB, and refuses to start if the bucket is public or the key is the public one. Files are sniffed in a staging folder before they reach the bucket.
 
 ### M8. Auth messages reveal whether an account exists · ✅ Fixed (Phase 1; register still says "email exists", rate-limited)
 Login returns `"User not found with this email or username"` or `"Incorrect password"`. Register returns `"An account with this email already exists."`. Together they let an attacker list which emails and usernames are registered.
@@ -366,7 +367,7 @@ module.exports = { canAccessRoom, canAccessMessage };
 - Verified: 108 backend tests (29 new for Phase 3; 4 mutation checks caught), client lint/build/unit tests, and 2 Playwright E2E flows in Chromium (reload keeps the session with nothing in localStorage, unread badge, logout survives reload)
 
 **Still open after Phase 3**
-- M7: uploads on Render's ephemeral disk → move to S3/R2 (or a persistent disk)
+- ~~M7: uploads on Render's ephemeral disk~~ → done: Supabase Storage driver
 - Multi-instance: rate limits, presence, whiteboard and call state are in memory → Redis adapter + shared store before running more than one server
 - L6: run `git rm --cached server/uploads/file-*` once (I did not change your git index)
 - Tighten the CSP's `connect-src`/`img-src`/`media-src` from `https:`/`wss:` to the real API origin

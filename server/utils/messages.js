@@ -3,7 +3,7 @@
  */
 const Upload = require('../models/Upload');
 const Message = require('../models/Message');
-const { unlinkQuietly } = require('./files');
+const { getStorage } = require('./storage');
 
 /** Marks uploads deleted (record kept for quota accounting) and removes their files. */
 async function destroyUploads(uploadIds) {
@@ -11,7 +11,7 @@ async function destroyUploads(uploadIds) {
   if (!ids.length) return;
   const uploads = await Upload.find({ _id: { $in: ids }, deletedAt: null }).select('storedName');
   await Upload.updateMany({ _id: { $in: uploads.map((u) => u._id) } }, { $set: { deletedAt: new Date() } });
-  await Promise.all(uploads.map((u) => unlinkQuietly(u.storedName)));
+  await Promise.all(uploads.map((u) => getStorage().remove(u.storedName)));
 }
 
 /** Soft-deletes a message: tombstone text, and its attachment is really deleted. */

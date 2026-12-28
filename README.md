@@ -50,7 +50,7 @@ WebConnect went through a full security audit and fix cycle. See [SECURITY_AUDIT
 | **Backend** | Node.js 22+, Express 4 | REST API + Socket.io server |
 | **Database** | MongoDB + Mongoose 9 | Document store; compound indexes for history pages |
 | **Authentication** | JWT (HS256) + rotating refresh cookie, bcryptjs | Short access tokens, revocable server-side sessions |
-| **File Storage** | Multer + content sniffing | Random names, magic-byte checks, signed expiring URLs |
+| **File Storage** | Multer + content sniffing, local disk or Supabase Storage | Random names, magic-byte checks, signed expiring URLs |
 | **Testing** | Jest, Supertest, Vitest, Playwright | API, socket, unit and real-browser tests |
 
 ---
@@ -63,7 +63,8 @@ graph TD
     User <-->|Socket.io, access token| SocketHandler[Socket.io Engine]
     Express <-->|Mongoose ODM| Mongo[(MongoDB)]
     SocketHandler <-->|State & Persistence| Mongo
-    Express -->|Signed, expiring /files/:id links| DiskStorage[Local disk: server/uploads]
+    User -->|Signed, expiring /files/:id links| Express
+    Express <-->|STORAGE_DRIVER| Files[(Local disk or private Supabase bucket)]
 ```
 
 ---
@@ -132,6 +133,16 @@ TRUST_PROXY=0                             # number of reverse-proxy hops (1 on R
 ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_DAYS=30
 ```
+#### File storage
+Uploads go to `server/uploads` by default. To keep them in Supabase Storage instead (needed on hosts whose disk is wiped on restart, such as Render):
+```env
+STORAGE_DRIVER=supabase
+SUPABASE_URL=https://<project-id>.supabase.co   # Project Settings -> API
+SUPABASE_SECRET_KEY=sb_secret_...               # the secret key, never the publishable/anon key
+SUPABASE_BUCKET=webconnect-uploads              # created private on first start
+```
+The bucket stays private: browsers never get a Supabase URL. Files are still served by the API through its signed links, with the same access checks and headers. The server refuses to start if the bucket is public. To copy files already in `server/uploads` into the bucket, run `npm run migrate-uploads` once (local files are left in place for you to delete).
+
 Optional settings: `COOKIE_SAMESITE`, `MAX_ROOMS_PER_USER`, `FILE_URL_SECRET`, `STUN_URLS`, `TURN_URLS`, `TURN_SECRET` (or `TURN_USERNAME`/`TURN_CREDENTIAL`) and `RTC_RELAY_ONLY`. The example file documents each one.
 
 In production the server refuses to start with a weak or placeholder `JWT_SECRET`, or without `MONGO_URI`, `CLIENT_URL` or an `https://` `PUBLIC_API_URL`. Check your config with `npm run check-env`.
@@ -181,7 +192,7 @@ cd client && npm run test:e2e  # Playwright (needs the API on :5000; starts Vite
 | **Privacy** | Emails are never listed and who starred a message is never sent. Read receipts show only to people in the room or DM. |
 
 Known limitations, with fixes planned in [task.md](task.md):
-- Uploads live on local disk, which is ephemeral on Render's free tier.
+- With `STORAGE_DRIVER=local`, uploads live on the server's disk, which is wiped on restart on Render's free tier. Use `STORAGE_DRIVER=supabase` there.
 - Presence, rate limits, whiteboard and call state are in memory, so running more than one server needs Redis.
 
 ---

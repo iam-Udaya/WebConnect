@@ -3,13 +3,8 @@ const Message = require('../models/Message');
 const { canAccessMessage } = require('../utils/access');
 const { isId } = require('../utils/validate');
 const { serverError } = require('../utils/http');
-const {
-  AVATAR_NAME_RE,
-  signFileUrl,
-  verifyFileSignature,
-  storedPath,
-  UPLOAD_DIR,
-} = require('../utils/files');
+const { AVATAR_NAME_RE, signFileUrl, verifyFileSignature } = require('../utils/files');
+const { getStorage } = require('../utils/storage');
 const path = require('path');
 
 // Only these render inline; everything else is forced to download.
@@ -31,6 +26,23 @@ function setSafeFileHeaders(res, mimeType, downloadName) {
 
 const notFound = (res) => res.status(404).json({ message: 'File not found' });
 
+/** Streams a stored file (local disk or Supabase) after the caller set the headers. */
+async function sendStored(res, storedName) {
+  const file = await getStorage().open(storedName);
+  if (!file) {
+    res.removeHeader('Content-Disposition');
+    res.removeHeader('Cache-Control');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return notFound(res);
+  }
+  res.setHeader('Content-Length', String(file.size));
+  file.stream.on('error', (err) => {
+    console.warn(`⚠️ Could not read ${storedName}: ${err.message}`);
+    res.destroy(err);
+  });
+  return file.stream.pipe(res);
+}
+
 // @desc  Serve an attachment through a signed, expiring URL
 // @route GET /files/:id?exp=&sig=
 const serveSignedFile = async (req, res) => {
@@ -43,14 +55,12 @@ const serveSignedFile = async (req, res) => {
     const upload = await Upload.findById(id).select('storedName mimeType originalName kind deletedAt message');
     if (!upload || upload.deletedAt || upload.kind !== 'attachment' || !upload.message) return notFound(res);
 
-    const filePath = storedPath(upload.storedName);
     const expiresIn = Math.max(0, Number(req.query.exp) - Math.floor(Date.now() / 1000));
     setSafeFileHeaders(res, upload.mimeType, upload.originalName);
     res.setHeader('Cache-Control', `private, max-age=${Math.min(expiresIn, 3600)}`);
-    return res.sendFile(filePath, (err) => {
-      if (err && !res.headersSent) notFound(res);
-    });
+    return await sendStored(res, upload.storedName);
   } catch (error) {
+    if (res.headersSent) return res.destroy(error);
     return serverError(res, error);
   }
 };
@@ -76,16 +86,19 @@ const getFreshFileUrl = async (req, res) => {
 
 // @desc  Public avatar images (and nothing else) from the uploads directory
 // @route GET /uploads/:name
-const serveAvatar = (req, res) => {
+const serveAvatar = async (req, res) => {
   const { name } = req.params;
   if (!AVATAR_NAME_RE.test(name)) return notFound(res);
   const ext = path.extname(name).toLowerCase();
   const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[ext];
   setSafeFileHeaders(res, mime, name);
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  return res.sendFile(path.join(UPLOAD_DIR, name), (err) => {
-    if (err && !res.headersSent) notFound(res);
-  });
+  try {
+    return await sendStored(res, name);
+  } catch (error) {
+    if (res.headersSent) return res.destroy(error);
+    return serverError(res, error);
+  }
 };
 
 module.exports = { serveSignedFile, getFreshFileUrl, serveAvatar };
