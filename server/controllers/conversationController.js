@@ -21,6 +21,8 @@ const getDMMessages = async (req, res) => {
 
     const messages = await Message.find({ conversation: conversation._id })
       .populate('sender', 'username avatar')
+      .populate('readBy.user', 'username avatar')
+      .populate('reactions.users', 'username avatar')
       .sort({ createdAt: 1 })
       .limit(100);
 

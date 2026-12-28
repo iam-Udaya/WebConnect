@@ -448,3 +448,44 @@
 .wb-text-input:focus {
   border-color: rgba(99, 102, 241, 0.5);
 }
+
+/* ── Mobile Responsive Adjustments ───────────────────────── */
+
+@media (max-width: 640px) {
+  .wb-toolbar {
+    top: 8px;
+    max-width: 95vw;
+    overflow-x: auto;
+    padding: 4px 6px;
+    gap: 2px;
+    border-radius: 12px;
+  }
+
+  .wb-tool-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  .wb-tool-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .wb-color-swatch {
+    width: 22px;
+    height: 22px;
+  }
+
+  .wb-size-slider {
+    width: 48px;
+  }
+
+  .wb-status-bar {
+    bottom: 8px;
+    padding: 4px 10px;
+    font-size: 10px;
+    gap: 8px;
+  }
+}
+

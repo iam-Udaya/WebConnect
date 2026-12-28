@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import RoomList from '../components/RoomList';
 import MessageList from '../components/MessageList';
@@ -7,6 +8,12 @@ import MessageInput from '../components/MessageInput';
 import Whiteboard from '../components/Whiteboard';
 import Avatar from '../components/Avatar';
 import SearchPanel from '../components/SearchPanel';
+import ThreadPanel from '../components/ThreadPanel';
+import PinnedMessagesBar from '../components/PinnedMessagesBar';
+import StarredPanel from '../components/StarredPanel';
+import RoomManageModal from '../components/RoomManageModal';
+import VideoCallModal from '../components/VideoCallModal';
+import { playSentSound, playReceivedSound, playMentionSound } from '../utils/sounds';
 import { getSocket } from '../socket';
 import api from '../api/axios';
 
@@ -14,8 +21,10 @@ export default function ChatPage() {
   const { roomId } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [rooms, setRooms] = useState([]);
+  const [allUsers, setAllUsers] = useState([]);
   const [activeRoom, setActiveRoom] = useState(location.state?.room || null);
   const [activeUser, setActiveUser] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -25,16 +34,26 @@ export default function ChatPage() {
   const [view, setView] = useState('chat'); // 'chat' | 'whiteboard'
   const [unreadCounts, setUnreadCounts] = useState({}); // { roomId/userId: number }
   const [showSearch, setShowSearch] = useState(false);
+  const [showStarred, setShowStarred] = useState(false);
+  const [roomModalTab, setRoomModalTab] = useState(null); // null | 'members' | 'settings'
+  const [callSession, setCallSession] = useState(null);
+  const [pinnedMessages, setPinnedMessages] = useState([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [droppedFile, setDroppedFile] = useState(null);
+  const dragCounterRef = useRef(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [activeThreadMessage, setActiveThreadMessage] = useState(null);
 
   // Refs to track active room/user for the global unread listener
   const activeRoomRef = useRef(null);
   const activeUserRef = useRef(null);
   const roomIdRef = useRef(roomId);
 
-  // Load rooms list
+  // Load rooms list & workspace users (for @mentions)
   useEffect(() => {
     api.get('/rooms').then(({ data }) => setRooms(data)).catch(console.error);
+    api.get('/auth/users').then(({ data }) => setAllUsers(data)).catch(console.error);
   }, []);
 
   // If activeRoom is not set (e.g. direct URL / page refresh), find it from rooms list
@@ -56,22 +75,29 @@ export default function ChatPage() {
 
     setLoadingMsgs(true);
     setMessages([]);
+    setPinnedMessages([]);
     setTypingUsers([]);
 
-    // Join room via socket
-    socket.emit('join_room', { roomId });
+    // Join room via socket (and re-join on reconnect)
+    const joinRoom = () => socket.emit('join_room', { roomId });
+    joinRoom();
 
-    // Load room message history via REST
+    // Load room message history & pinned messages via REST
     api
       .get(`/rooms/${roomId}/messages`)
       .then(({ data }) => setMessages(data))
       .catch(console.error)
       .finally(() => setLoadingMsgs(false));
 
+    api
+      .get(`/rooms/${roomId}/pinned`)
+      .then(({ data }) => setPinnedMessages(data || []))
+      .catch(console.error);
+
     // Listeners for Room
     const handleReceive = (msg) => {
       if (msg.room === roomId) {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
       }
     };
 
@@ -96,12 +122,14 @@ export default function ChatPage() {
       }
     };
 
+    socket.on('connect', joinRoom);
     socket.on('receive_message', handleReceive);
     socket.on('room_users', handleRoomUsers);
     socket.on('user_typing', handleUserTyping);
     socket.on('user_stop_typing', handleUserStopTyping);
 
     return () => {
+      socket.off('connect', joinRoom);
       socket.off('receive_message', handleReceive);
       socket.off('room_users', handleRoomUsers);
       socket.off('user_typing', handleUserTyping);
@@ -133,7 +161,7 @@ export default function ChatPage() {
         msg.sender._id === activeUser._id ||
         msg.recipientId === activeUser._id
       ) {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
       }
     };
 
@@ -188,16 +216,91 @@ export default function ChatPage() {
       );
     };
 
+    const handleMessagesRead = ({ messageIds, user: readerUser, readAt }) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (messageIds.includes(m._id)) {
+            const currentReadBy = m.readBy ? [...m.readBy] : [];
+            const alreadyIn = currentReadBy.some(
+              (r) => (r.user?._id || r.user) === readerUser._id
+            );
+            if (!alreadyIn) {
+              currentReadBy.push({ user: readerUser, readAt });
+            }
+            return { ...m, readBy: currentReadBy };
+          }
+          return m;
+        })
+      );
+    };
+
+    const handleReplyAdded = ({ parentMessageId }) => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m._id === parentMessageId
+            ? { ...m, replyCount: (m.replyCount || 0) + 1 }
+            : m
+        )
+      );
+    };
+
+    const handleMessagePinned = (pinnedMsg) => {
+      setMessages((prev) =>
+        prev.map((m) => (m._id === pinnedMsg._id ? pinnedMsg : m))
+      );
+      setPinnedMessages((prev) => {
+        if (pinnedMsg.isPinned) {
+          const filtered = prev.filter((m) => m._id !== pinnedMsg._id);
+          return [pinnedMsg, ...filtered];
+        }
+        return prev.filter((m) => m._id !== pinnedMsg._id);
+      });
+    };
+
     socket.on('message_updated', handleMessageUpdated);
     socket.on('message_deleted', handleMessageDeleted);
     socket.on('message_reacted', handleMessageReacted);
+    socket.on('messages_read', handleMessagesRead);
+    socket.on('message_reply_added', handleReplyAdded);
+    socket.on('message_pinned', handleMessagePinned);
 
     return () => {
       socket.off('message_updated', handleMessageUpdated);
       socket.off('message_deleted', handleMessageDeleted);
       socket.off('message_reacted', handleMessageReacted);
+      socket.off('messages_read', handleMessagesRead);
+      socket.off('message_reply_added', handleReplyAdded);
+      socket.off('message_pinned', handleMessagePinned);
     };
   }, []);
+
+  // Emit read receipts when messages enter view
+  useEffect(() => {
+    if (!messages.length || !user) return;
+    const socket = getSocket();
+    if (!socket) return;
+
+    const unreadFromOthers = messages
+      .filter((m) => {
+        const isFromOther = m.sender?._id !== user._id;
+        const alreadyRead = m.readBy?.some(
+          (r) => (r.user?._id || r.user) === user._id
+        );
+        return isFromOther && !alreadyRead;
+      })
+      .map((m) => m._id);
+
+    if (unreadFromOthers.length > 0) {
+      if (activeRoom && roomId) {
+        socket.emit('mark_messages_read', { messageIds: unreadFromOthers, roomId });
+      } else if (activeUser) {
+        socket.emit('mark_messages_read', {
+          messageIds: unreadFromOthers,
+          recipientId: activeUser._id,
+        });
+      }
+    }
+  }, [messages, user, activeRoom, roomId, activeUser]);
 
   // Keep refs in sync for the unread listener
   useEffect(() => { roomIdRef.current = roomId; }, [roomId]);
@@ -209,8 +312,14 @@ export default function ChatPage() {
     const socket = getSocket();
     if (!socket) return;
 
-    const sendBrowserNotification = (title, body) => {
-      if (document.hidden && Notification.permission === 'granted') {
+    const isUserMentioned = (content) => {
+      if (!content || !user?.username) return false;
+      const escaped = user.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|\\s)@${escaped}\\b`, 'i').test(content);
+    };
+
+    const sendBrowserNotification = (title, body, force = false) => {
+      if ((document.hidden || force) && Notification.permission === 'granted') {
         const n = new Notification(title, { body, icon: '/vite.svg' });
         n.onclick = () => { window.focus(); n.close(); };
       }
@@ -224,14 +333,29 @@ export default function ChatPage() {
     const handleUnreadRoomMsg = (msg) => {
       const currentRoomId = roomIdRef.current;
       const currentActiveUser = activeUserRef.current;
+      const isOwnMsg = msg.sender?._id === user?._id;
+      const mentioned = !isOwnMsg && isUserMentioned(msg.content);
+
+      if (mentioned) {
+        playMentionSound();
+      } else if (!isOwnMsg) {
+        playReceivedSound();
+      }
+
       if (msg.room && (msg.room !== currentRoomId || currentActiveUser)) {
         setUnreadCounts((prev) => ({
           ...prev,
           [msg.room]: (prev[msg.room] || 0) + 1,
         }));
         sendBrowserNotification(
-          'WebConnect',
-          `${msg.sender?.username || 'Someone'}: ${msg.content || '\ud83d\udcce Attachment'}`
+          mentioned ? `🔔 @${msg.sender?.username || 'Someone'} mentioned you` : 'WebConnect',
+          `${msg.sender?.username || 'Someone'}: ${msg.content || '\ud83d\udcce Attachment'}`,
+          mentioned
+        );
+      } else if (mentioned && document.hidden) {
+        sendBrowserNotification(
+          `🔔 @${msg.sender?.username || 'Someone'} mentioned you`,
+          msg.content || '\ud83d\udcce Attachment'
         );
       }
     };
@@ -239,7 +363,13 @@ export default function ChatPage() {
     const handleUnreadDM = (msg) => {
       const currentActiveUser = activeUserRef.current;
       const senderId = msg.sender?._id;
-      if (senderId && senderId !== currentActiveUser?._id) {
+      const isOwnMsg = senderId === user?._id;
+
+      if (!isOwnMsg) {
+        playReceivedSound();
+      }
+
+      if (senderId && !isOwnMsg && senderId !== currentActiveUser?._id) {
         setUnreadCounts((prev) => ({
           ...prev,
           [senderId]: (prev[senderId] || 0) + 1,
@@ -251,14 +381,26 @@ export default function ChatPage() {
       }
     };
 
+    const handleIncomingCall = ({ from, offer, callType }) => {
+      setCallSession((prev) => {
+        if (prev) {
+          socket.emit('call_reject', { recipientId: from._id });
+          return prev;
+        }
+        return { mode: 'incoming', peer: from, callType, offer };
+      });
+    };
+
     socket.on('receive_message', handleUnreadRoomMsg);
     socket.on('receive_direct_message', handleUnreadDM);
+    socket.on('incoming_call', handleIncomingCall);
 
     return () => {
       socket.off('receive_message', handleUnreadRoomMsg);
       socket.off('receive_direct_message', handleUnreadDM);
+      socket.off('incoming_call', handleIncomingCall);
     };
-  }, []);
+  }, [user?._id, user?.username]);
 
   const handleSelectRoom = useCallback((room) => {
     setActiveUser(null);
@@ -290,6 +432,7 @@ export default function ChatPage() {
 
     if (activeRoom && roomId) {
       socket.emit('send_message', { roomId, content, fileUrl, fileName, fileType });
+      playSentSound();
     } else if (activeUser) {
       socket.emit('send_direct_message', {
         recipientId: activeUser._id,
@@ -298,6 +441,7 @@ export default function ChatPage() {
         fileName,
         fileType,
       });
+      playSentSound();
     }
   }, [activeRoom, roomId, activeUser]);
 
@@ -339,27 +483,92 @@ export default function ChatPage() {
     socket.emit('react_message', { messageId, emoji });
   }, []);
 
+  const handlePinMessage = useCallback((messageId) => {
+    const socket = getSocket();
+    if (!socket) return;
+    socket.emit('pin_message', { messageId });
+  }, []);
+
+  const handleStarMessage = useCallback(async (messageId) => {
+    try {
+      const { data } = await api.post(`/rooms/messages/${messageId}/star`);
+      setMessages((prev) =>
+        prev.map((m) => (m._id === messageId ? { ...m, starredBy: data.starredBy } : m))
+      );
+    } catch (err) {
+      console.error('Failed to star message:', err);
+    }
+  }, []);
+
+  const jumpToMessage = useCallback((msgId) => {
+    setHighlightedMessageId(msgId);
+    setTimeout(() => setHighlightedMessageId(null), 3000);
+  }, []);
+
   const onlineUsersInRoom = onlineUsers[roomId] || [];
+
+  const mentionUsers = useMemo(() => {
+    if (activeUser) {
+      return [activeUser];
+    }
+    const roomOnline = onlineUsers[roomId] || [];
+    const onlineIds = new Set(roomOnline.map((u) => u.userId));
+    const merged = allUsers
+      .filter((u) => u._id !== user?._id)
+      .map((u) => ({
+        ...u,
+        isOnline: onlineIds.has(u._id),
+      }));
+    // Prioritize users currently online in the room
+    merged.sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
+    return merged;
+  }, [activeUser, allUsers, onlineUsers, roomId, user?._id]);
 
   return (
     <div className="h-screen flex flex-col bg-slate-950 overflow-hidden select-none">
-      <Navbar roomName={activeRoom ? activeRoom.name : activeUser ? `@${activeUser.username}` : null} />
+      <Navbar
+        roomName={activeRoom ? activeRoom.name : activeUser ? `@${activeUser.username}` : null}
+        onToggleSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+      />
 
-      <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar */}
-        <RoomList
-          rooms={rooms}
-          activeRoomId={activeRoom?._id}
-          activeUserId={activeUser?._id}
-          onSelectRoom={handleSelectRoom}
-          onSelectUser={handleSelectUser}
-          onRoomCreated={handleRoomCreated}
-          onlineUsers={onlineUsers}
-          unreadCounts={unreadCounts}
-        />
+      <div className="flex flex-1 overflow-hidden relative">
+        {/* Mobile Backdrop */}
+        {isMobileSidebarOpen && (
+          <div
+            onClick={() => setIsMobileSidebarOpen(false)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden"
+          />
+        )}
+
+        {/* Sidebar Drawer */}
+        <div
+          className={`fixed inset-y-0 left-0 z-50 md:static md:z-auto transition-transform duration-200 ease-in-out flex flex-col h-full ${
+            isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+          }`}
+        >
+          <RoomList
+            rooms={rooms}
+            activeRoomId={activeRoom?._id}
+            activeUserId={activeUser?._id}
+            onSelectRoom={(room) => {
+              handleSelectRoom(room);
+              setIsMobileSidebarOpen(false);
+            }}
+            onSelectUser={(user) => {
+              handleSelectUser(user);
+              setIsMobileSidebarOpen(false);
+            }}
+            onRoomCreated={(room) => {
+              handleRoomCreated(room);
+              setIsMobileSidebarOpen(false);
+            }}
+            onlineUsers={onlineUsers}
+            unreadCounts={unreadCounts}
+          />
+        </div>
 
         {/* Chat Area */}
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
           {/* Room Header */}
           {activeRoom ? (
             <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/60 backdrop-blur-md flex items-center justify-between">
@@ -401,6 +610,19 @@ export default function ChatPage() {
                     Whiteboard
                   </button>
                 </div>
+                {/* Starred Messages Button */}
+                <button
+                  onClick={() => setShowStarred((s) => !s)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 border ${
+                    showStarred
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      : 'text-slate-400 hover:text-slate-300 border-slate-700/50 hover:bg-slate-800/60'
+                  }`}
+                  title="View your starred messages"
+                >
+                  <span>⭐</span>
+                  <span className="hidden sm:inline">Starred</span>
+                </button>
                 {/* Search Button */}
                 <button
                   onClick={() => setShowSearch((s) => !s)}
@@ -416,13 +638,27 @@ export default function ChatPage() {
                   Search
                 </button>
                 {onlineUsersInRoom.length > 0 && (
-                  <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                  <button
+                    type="button"
+                    onClick={() => setRoomModalTab('members')}
+                    className="flex items-center gap-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1 rounded-full transition-colors"
+                    title="View room members"
+                  >
                     <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
                     <span className="text-emerald-400 text-xs font-medium">
                       {onlineUsersInRoom.length} online
                     </span>
-                  </div>
+                  </button>
                 )}
+                {/* Room Members & Settings Button */}
+                <button
+                  type="button"
+                  onClick={() => setRoomModalTab('settings')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white border border-slate-700/50 hover:bg-slate-800/60 transition-all"
+                  title="Room members & settings"
+                >
+                  <span>⚙️</span>
+                </button>
               </div>
             </div>
           ) : activeUser ? (
@@ -434,48 +670,203 @@ export default function ChatPage() {
                   <p className="text-indigo-400 text-xs font-medium">Private 1-on-1 Direct Message</p>
                 </div>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'audio' })
+                  }
+                  disabled={Boolean(callSession)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-300 border border-slate-700/60 hover:border-emerald-500/40 disabled:opacity-40 transition-all"
+                  title="Start voice call"
+                >
+                  <span>📞</span>
+                  <span className="hidden sm:inline">Call</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'video' })
+                  }
+                  disabled={Boolean(callSession)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-indigo-600/20 text-slate-300 hover:text-indigo-300 border border-slate-700/60 hover:border-indigo-500/40 disabled:opacity-40 transition-all"
+                  title="Start video call"
+                >
+                  <span>📹</span>
+                  <span className="hidden sm:inline">Video</span>
+                </button>
+                <button
+                  onClick={() => setShowStarred((s) => !s)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 border ${
+                    showStarred
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      : 'text-slate-400 hover:text-slate-300 border-slate-700/50 hover:bg-slate-800/60'
+                  }`}
+                  title="View your starred messages"
+                >
+                  <span>⭐</span>
+                  <span className="hidden sm:inline">Starred</span>
+                </button>
+              </div>
             </div>
           ) : null}
 
           {/* Content Area: Chat or Whiteboard */}
-          <div className="flex-1 flex flex-col overflow-hidden bg-slate-950/60 relative">
-            {/* Search Panel Overlay */}
-            {showSearch && activeRoom && (
-              <SearchPanel
-                roomId={roomId}
-                onClose={() => setShowSearch(false)}
-                onSelectMessage={(msgId) => {
-                  setHighlightedMessageId(msgId);
-                  // Clear highlight after animation
-                  setTimeout(() => setHighlightedMessageId(null), 3000);
-                }}
+          <div className="flex-1 flex overflow-hidden bg-slate-950/60 relative">
+            <div
+              className="flex-1 flex flex-col overflow-hidden relative min-w-0"
+              onDragEnter={(e) => {
+                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                  dragCounterRef.current += 1;
+                  setIsDraggingFile(true);
+                }
+              }}
+              onDragOver={(e) => {
+                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                }
+              }}
+              onDragLeave={(e) => {
+                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
+                e.preventDefault();
+                dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+                if (dragCounterRef.current === 0) {
+                  setIsDraggingFile(false);
+                }
+              }}
+              onDrop={(e) => {
+                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
+                e.preventDefault();
+                dragCounterRef.current = 0;
+                setIsDraggingFile(false);
+                const file = e.dataTransfer?.files?.[0];
+                if (file) setDroppedFile(file);
+              }}
+            >
+              {/* Drag-and-Drop File Upload Overlay */}
+              {isDraggingFile && (
+                <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-indigo-400 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center gap-2 pointer-events-none">
+                  <span className="text-4xl">📎</span>
+                  <p className="text-white font-semibold text-base">Drop file to attach</p>
+                  <p className="text-slate-400 text-xs">Images, PDFs, documents up to 10MB</p>
+                </div>
+              )}
+
+              {/* Search Panel Overlay */}
+              {showSearch && activeRoom && (
+                <SearchPanel
+                  roomId={roomId}
+                  onClose={() => setShowSearch(false)}
+                  onSelectMessage={(msgId) => {
+                    setHighlightedMessageId(msgId);
+                    setTimeout(() => setHighlightedMessageId(null), 3000);
+                  }}
+                />
+              )}
+
+              {view === 'whiteboard' && activeRoom ? (
+                <Whiteboard roomId={roomId} />
+              ) : (
+                <>
+                  {activeRoom && (
+                    <PinnedMessagesBar
+                      pinnedMessages={pinnedMessages}
+                      onJumpToMessage={jumpToMessage}
+                      onUnpinMessage={handlePinMessage}
+                    />
+                  )}
+                  <MessageList
+                    messages={messages}
+                    loading={loadingMsgs}
+                    typingUsers={typingUsers}
+                    onEditMessage={handleEditMessage}
+                    onDeleteMessage={handleDeleteMessage}
+                    onReactMessage={handleReactMessage}
+                    onOpenThread={(msg) => setActiveThreadMessage(msg)}
+                    onPinMessage={activeRoom ? handlePinMessage : undefined}
+                    onStarMessage={handleStarMessage}
+                    highlightedMessageId={highlightedMessageId}
+                  />
+                  <MessageInput
+                    onSend={handleSendMessage}
+                    onTyping={handleTyping}
+                    onStopTyping={handleStopTyping}
+                    disabled={!roomId && !activeUser}
+                    mentionUsers={mentionUsers}
+                    externalFile={droppedFile}
+                    onClearExternalFile={() => setDroppedFile(null)}
+                  />
+                </>
+              )}
+            </div>
+
+            {/* Slide-out Starred Messages Panel */}
+            {showStarred && (
+              <StarredPanel
+                onClose={() => setShowStarred(false)}
+                onUnstar={handleStarMessage}
+                onJumpToMessage={jumpToMessage}
+                currentRoomId={activeRoom ? roomId : null}
+                currentUser={user}
               />
             )}
 
-            {view === 'whiteboard' && activeRoom ? (
-              <Whiteboard roomId={roomId} />
-            ) : (
-              <>
-                <MessageList
-                  messages={messages}
-                  loading={loadingMsgs}
-                  typingUsers={typingUsers}
-                  onEditMessage={handleEditMessage}
-                  onDeleteMessage={handleDeleteMessage}
-                  onReactMessage={handleReactMessage}
-                  highlightedMessageId={highlightedMessageId}
-                />
-                <MessageInput
-                  onSend={handleSendMessage}
-                  onTyping={handleTyping}
-                  onStopTyping={handleStopTyping}
-                  disabled={!roomId && !activeUser}
-                />
-              </>
+            {/* Slide-out Thread Panel */}
+            {activeThreadMessage && (
+              <ThreadPanel
+                parentMessage={activeThreadMessage}
+                onClose={() => setActiveThreadMessage(null)}
+                currentUser={user}
+                onReplySent={(parentMsgId) => {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m._id === parentMsgId
+                        ? { ...m, replyCount: (m.replyCount || 0) + 1 }
+                        : m
+                    )
+                  );
+                }}
+              />
             )}
           </div>
         </div>
       </div>
+
+      {/* Room Members & Settings Modal */}
+      {roomModalTab && activeRoom && (
+        <RoomManageModal
+          room={activeRoom}
+          currentUser={user}
+          onlineUsers={onlineUsersInRoom}
+          initialTab={roomModalTab}
+          onClose={() => setRoomModalTab(null)}
+          onRoomUpdated={(updated) => {
+            setActiveRoom(updated);
+            setRooms((prev) => prev.map((r) => (r._id === updated._id ? updated : r)));
+          }}
+          onRoomDeleted={(deletedId) => {
+            setRooms((prev) => prev.filter((r) => r._id !== deletedId));
+            setActiveRoom(null);
+            navigate('/lobby');
+          }}
+          onLeaveRoom={() => {
+            const socket = getSocket();
+            if (socket) socket.emit('leave_room');
+            setActiveRoom(null);
+            navigate('/lobby');
+          }}
+        />
+      )}
+      {/* WebRTC 1-on-1 Audio/Video Call Window */}
+      {callSession && (
+        <VideoCallModal
+          callSession={callSession}
+          onClose={() => setCallSession(null)}
+        />
+      )}
     </div>
   );
 }

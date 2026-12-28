@@ -17,6 +17,16 @@ const messageSchema = new mongoose.Schema(
       ref: 'User',
       index: true,
     },
+    parentMessage: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null,
+      index: true,
+    },
+    replyCount: {
+      type: Number,
+      default: 0,
+    },
     sender: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -52,6 +62,33 @@ const messageSchema = new mongoose.Schema(
       {
         emoji: { type: String, required: true },
         users: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      },
+    ],
+    readBy: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        readAt: { type: Date, default: Date.now },
+      },
+    ],
+    isPinned: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    pinnedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    pinnedAt: {
+      type: Date,
+      default: null,
+    },
+    starredBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        index: true,
       },
     ],
   },

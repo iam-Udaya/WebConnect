@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+:root,
+[data-theme="dark"] {
+  --wc-bg-app: #0f172a;
+  --wc-bg-deep: #020617;
+  --wc-bg-surface: #0f172a;
+  --wc-bg-elevated: #1e293b;
+  --wc-border: #334155;
+  --wc-border-subtle: #1e293b;
+  --wc-text-primary: #f8fafc;
+  --wc-text-secondary: #e2e8f0;
+  --wc-text-muted: #94a3b8;
+}
+
+[data-theme="light"] {
+  --wc-bg-app: #f8fafc;
+  --wc-bg-deep: #f1f5f9;
+  --wc-bg-surface: #ffffff;
+  --wc-bg-elevated: #e2e8f0;
+  --wc-border: #cbd5e1;
+  --wc-border-subtle: #e2e8f0;
+  --wc-text-primary: #0f172a;
+  --wc-text-secondary: #1e293b;
+  --wc-text-muted: #64748b;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -8,12 +33,79 @@
 
 body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  background-color: #0f172a;
-  color: #e2e8f0;
+  background-color: var(--wc-bg-app);
+  color: var(--wc-text-secondary);
   min-height: 100vh;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 #root {
   min-height: 100vh;
 }
 
+/* Light-mode surface & typography overrides mapped to CSS design tokens */
+[data-theme="light"] .bg-slate-950,
+[data-theme="light"] .bg-slate-950\/90,
+[data-theme="light"] .bg-slate-950\/80,
+[data-theme="light"] .bg-slate-950\/70,
+[data-theme="light"] .bg-slate-950\/60 {
+  background-color: var(--wc-bg-deep) !important;
+}
+
+[data-theme="light"] .bg-slate-900,
+[data-theme="light"] .bg-slate-900\/95,
+[data-theme="light"] .bg-slate-900\/90,
+[data-theme="light"] .bg-slate-900\/80,
+[data-theme="light"] .bg-slate-900\/60,
+[data-theme="light"] .bg-slate-900\/50 {
+  background-color: var(--wc-bg-surface) !important;
+}
+
+[data-theme="light"] .bg-slate-800,
+[data-theme="light"] .bg-slate-800\/80,
+[data-theme="light"] .bg-slate-800\/70,
+[data-theme="light"] .bg-slate-800\/60,
+[data-theme="light"] .bg-slate-800\/40 {
+  background-color: var(--wc-bg-elevated) !important;
+}
+
+[data-theme="light"] .border-slate-800,
+[data-theme="light"] .border-slate-800\/80 {
+  border-color: var(--wc-border-subtle) !important;
+}
+
+[data-theme="light"] .border-slate-700,
+[data-theme="light"] .border-slate-700\/80,
+[data-theme="light"] .border-slate-700\/70,
+[data-theme="light"] .border-slate-700\/60,
+[data-theme="light"] .border-slate-700\/50,
+[data-theme="light"] .border-slate-700\/40 {
+  border-color: var(--wc-border) !important;
+}
+
+[data-theme="light"] .text-white {
+  color: var(--wc-text-primary) !important;
+}
+
+[data-theme="light"] .text-slate-200,
+[data-theme="light"] .text-slate-300 {
+  color: var(--wc-text-secondary) !important;
+}
+
+[data-theme="light"] .text-slate-400,
+[data-theme="light"] .text-slate-500 {
+  color: var(--wc-text-muted) !important;
+}
+
+/* Keep white text inside indigo/emerald/red gradient or solid action buttons & own bubbles */
+[data-theme="light"] .bg-indigo-600,
+[data-theme="light"] .bg-red-600,
+[data-theme="light"] .bg-emerald-600,
+[data-theme="light"] .from-indigo-600 {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .from-indigo-600 .text-white,
+[data-theme="light"] .bg-indigo-600 .text-white {
+  color: #ffffff !important;
+}

@@ -11,28 +11,30 @@ const roomUsers = {};
 const roomWhiteboardStates = {};
 
 const socketHandler = (io) => {
-  io.on('connection', async (socket) => {
-    // Authenticate socket connection via token
+  // Authenticate socket connection in middleware BEFORE 'connection' fires,
+  // so event listeners (join_room, send_message, etc.) are registered synchronously
+  // and never miss events emitted right on connect.
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token) {
-      socket.disconnect();
-      return;
+      return next(new Error('Authentication error: No token provided'));
     }
 
-    let currentUser;
     try {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      currentUser = await User.findById(decoded.id).select('-password');
+      const currentUser = await User.findById(decoded.id).select('-password');
       if (!currentUser) {
-        socket.disconnect();
-        return;
+        return next(new Error('Authentication error: User not found'));
       }
+      socket.currentUser = currentUser;
+      next();
     } catch {
-      socket.disconnect();
-      return;
+      return next(new Error('Authentication error: Invalid token'));
     }
+  });
 
-    socket.currentUser = currentUser;
+  io.on('connection', (socket) => {
+    const currentUser = socket.currentUser;
 
     // Join user's personal private room for Direct Messages
     socket.join(currentUser._id.toString());
@@ -111,7 +113,7 @@ const socketHandler = (io) => {
     });
 
     // --- Send Room Message ---
-    socket.on('send_message', async ({ roomId, content, fileUrl, fileName, fileType }) => {
+    socket.on('send_message', async ({ roomId, content, fileUrl, fileName, fileType, parentMessageId }) => {
       try {
         if (!content?.trim() && !fileUrl) return;
 
@@ -122,7 +124,12 @@ const socketHandler = (io) => {
           fileUrl: fileUrl || '',
           fileName: fileName || '',
           fileType: fileType || '',
+          parentMessage: parentMessageId || null,
         });
+
+        if (parentMessageId) {
+          await Message.findByIdAndUpdate(parentMessageId, { $inc: { replyCount: 1 } });
+        }
 
         await message.populate('sender', 'username avatar');
 
@@ -134,20 +141,26 @@ const socketHandler = (io) => {
           fileType: message.fileType,
           sender: { _id: message.sender._id, username: message.sender.username, avatar: message.sender.avatar },
           room: roomId,
+          parentMessage: parentMessageId || null,
+          replyCount: 0,
           isEdited: false,
           isDeleted: false,
           reactions: [],
+          readBy: [],
           createdAt: message.createdAt,
         };
 
         io.to(roomId).emit('receive_message', payload);
+        if (parentMessageId) {
+          io.to(roomId).emit('message_reply_added', { parentMessageId, reply: payload });
+        }
       } catch (err) {
         socket.emit('error', { message: 'Failed to send message' });
       }
     });
 
     // --- Send Direct Message ---
-    socket.on('send_direct_message', async ({ recipientId, content, fileUrl, fileName, fileType }) => {
+    socket.on('send_direct_message', async ({ recipientId, content, fileUrl, fileName, fileType, parentMessageId }) => {
       try {
         if ((!content?.trim() && !fileUrl) || !recipientId) return;
 
@@ -170,7 +183,12 @@ const socketHandler = (io) => {
           fileUrl: fileUrl || '',
           fileName: fileName || '',
           fileType: fileType || '',
+          parentMessage: parentMessageId || null,
         });
+
+        if (parentMessageId) {
+          await Message.findByIdAndUpdate(parentMessageId, { $inc: { replyCount: 1 } });
+        }
 
         conversation.lastMessage = message._id;
         await conversation.save();
@@ -186,14 +204,20 @@ const socketHandler = (io) => {
           sender: { _id: message.sender._id, username: message.sender.username, avatar: message.sender.avatar },
           recipientId,
           conversationId: conversation._id,
+          parentMessage: parentMessageId || null,
+          replyCount: 0,
           isEdited: false,
           isDeleted: false,
           reactions: [],
+          readBy: [],
           createdAt: message.createdAt,
         };
 
         // Broadcast live to BOTH sender's user room and recipient's user room
         io.to(currentUser._id.toString()).to(recipientId.toString()).emit('receive_direct_message', payload);
+        if (parentMessageId) {
+          io.to(currentUser._id.toString()).to(recipientId.toString()).emit('message_reply_added', { parentMessageId, reply: payload });
+        }
       } catch (err) {
         socket.emit('error', { message: 'Failed to send direct message' });
       }
@@ -209,6 +233,8 @@ const socketHandler = (io) => {
         message.isEdited = true;
         await message.save();
         await message.populate('sender', 'username avatar');
+        await message.populate('readBy.user', 'username avatar');
+        await message.populate('reactions.users', 'username avatar');
 
         if (message.room) {
           io.to(message.room.toString()).emit('message_updated', message);
@@ -230,6 +256,8 @@ const socketHandler = (io) => {
         message.content = 'This message was deleted';
         await message.save();
         await message.populate('sender', 'username avatar');
+        await message.populate('readBy.user', 'username avatar');
+        await message.populate('reactions.users', 'username avatar');
 
         if (message.room) {
           io.to(message.room.toString()).emit('message_deleted', message);
@@ -266,6 +294,8 @@ const socketHandler = (io) => {
 
         await message.save();
         await message.populate('sender', 'username avatar');
+        await message.populate('readBy.user', 'username avatar');
+        await message.populate('reactions.users', 'username avatar');
 
         if (message.room) {
           io.to(message.room.toString()).emit('message_reacted', message);
@@ -274,6 +304,71 @@ const socketHandler = (io) => {
         }
       } catch (err) {
         socket.emit('error', { message: 'Failed to react to message' });
+      }
+    });
+
+    // --- Pin / Unpin Message ---
+    socket.on('pin_message', async ({ messageId }) => {
+      try {
+        const message = await Message.findById(messageId);
+        if (!message || message.isDeleted) return;
+
+        message.isPinned = !message.isPinned;
+        message.pinnedBy = message.isPinned ? currentUser._id : null;
+        message.pinnedAt = message.isPinned ? new Date() : null;
+
+        await message.save();
+        await message.populate('sender', 'username avatar');
+        await message.populate('readBy.user', 'username avatar');
+        await message.populate('reactions.users', 'username avatar');
+        await message.populate('pinnedBy', 'username');
+
+        if (message.room) {
+          io.to(message.room.toString()).emit('message_pinned', message);
+        } else if (message.recipient) {
+          io.to(currentUser._id.toString()).to(message.recipient.toString()).emit('message_pinned', message);
+        }
+      } catch (err) {
+        socket.emit('error', { message: 'Failed to pin message' });
+      }
+    });
+
+    // --- Read Receipts (Mark Messages Read) ---
+    socket.on('mark_messages_read', async ({ messageIds, roomId, recipientId }) => {
+      try {
+        if (!messageIds || !messageIds.length) return;
+        const userId = currentUser._id;
+        const readAt = new Date();
+
+        await Message.updateMany(
+          {
+            _id: { $in: messageIds },
+            'readBy.user': { $ne: userId },
+          },
+          {
+            $push: {
+              readBy: { user: userId, readAt },
+            },
+          }
+        );
+
+        const readPayload = {
+          messageIds,
+          user: {
+            _id: userId.toString(),
+            username: currentUser.username,
+            avatar: currentUser.avatar || '',
+          },
+          readAt,
+        };
+
+        if (roomId) {
+          socket.to(roomId).emit('messages_read', readPayload);
+        } else if (recipientId) {
+          io.to(recipientId.toString()).emit('messages_read', readPayload);
+        }
+      } catch (err) {
+        console.error('Failed to mark messages read:', err);
       }
     });
 
@@ -334,6 +429,50 @@ const socketHandler = (io) => {
       if (!roomId) return;
       const strokes = roomWhiteboardStates[roomId] || [];
       socket.emit('whiteboard_state_sync', { strokes });
+    });
+
+    // --- WebRTC 1-on-1 Call Signaling ---
+    socket.on('call_user', ({ recipientId, offer, callType }) => {
+      if (!recipientId || !offer) return;
+      io.to(recipientId.toString()).emit('incoming_call', {
+        from: {
+          _id: currentUser._id,
+          username: currentUser.username,
+          avatar: currentUser.avatar || '',
+        },
+        offer,
+        callType: callType || 'video',
+      });
+    });
+
+    socket.on('call_answer', ({ recipientId, answer }) => {
+      if (!recipientId || !answer) return;
+      io.to(recipientId.toString()).emit('call_answered', {
+        from: currentUser._id.toString(),
+        answer,
+      });
+    });
+
+    socket.on('call_ice_candidate', ({ recipientId, candidate }) => {
+      if (!recipientId || !candidate) return;
+      io.to(recipientId.toString()).emit('call_ice_candidate', {
+        from: currentUser._id.toString(),
+        candidate,
+      });
+    });
+
+    socket.on('call_reject', ({ recipientId }) => {
+      if (!recipientId) return;
+      io.to(recipientId.toString()).emit('call_rejected', {
+        from: currentUser._id.toString(),
+      });
+    });
+
+    socket.on('call_end', ({ recipientId }) => {
+      if (!recipientId) return;
+      io.to(recipientId.toString()).emit('call_ended', {
+        from: currentUser._id.toString(),
+      });
     });
 
     // --- Leave Room ---
