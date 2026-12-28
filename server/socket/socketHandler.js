@@ -869,3 +869,6 @@ module.exports.evictFromRoom = evictFromRoom;
 module.exports.disconnectSession = disconnectSession;
 module.exports.disconnectUser = disconnectUser;
 module.exports.refreshSocketUser = refreshSocketUser;
+
+/** Distinct users currently in a room (for the lobby's "N online" pill). */
+module.exports.onlineCountFor = (roomId) => new Set((roomUsers[String(roomId)] || []).map((u) => String(u.userId))).size;

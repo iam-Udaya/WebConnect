@@ -2,6 +2,12 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { getSocket } from '../socket';
 import { useAuth } from '../context/AuthContext';
 import './Whiteboard.css';
+import Avatar from './Avatar';
+import Icon from './Icon';
+import Modal from './Modal';
+import { btn } from '../ui/styles';
+
+const QUICK_COLORS = ['#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#ffffff'];
 
 // ── Color palette ───────────────────────────────────────────
 const COLORS = [
@@ -147,7 +153,7 @@ function renderStroke(ctx, stroke) {
 // ═════════════════════════════════════════════════════════════
 
 // canClear: only the room creator may wipe the board (the server enforces this too).
-export default function Whiteboard({ roomId, canClear = false }) {
+export default function Whiteboard({ roomId, canClear = false, onlineUsers = [] }) {
   const { user } = useAuth();
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -176,8 +182,8 @@ export default function Whiteboard({ roomId, canClear = false }) {
   const dprRef = useRef(window.devicePixelRatio || 1);
 
   // ── Helpers ─────────────────────────────────────────────
-  const showToast = useCallback((msg) => {
-    setToast(msg);
+  const showToast = useCallback((msg, tone = 'info') => {
+    setToast({ msg, tone });
     setTimeout(() => setToast(null), 2000);
   }, []);
 
@@ -254,7 +260,7 @@ export default function Whiteboard({ roomId, canClear = false }) {
       strokesRef.current = [];
       undoStackRef.current = [];
       redrawCanvas();
-      showToast(`🗑️ ${username} cleared the board`);
+      showToast(`${username} cleared the board`);
     };
 
     const handleRemoteUndo = ({ odStrokeId }) => {
@@ -512,7 +518,7 @@ export default function Whiteboard({ roomId, canClear = false }) {
     if (socket && roomId) {
       socket.emit('whiteboard_clear', { roomId });
     }
-    showToast('🗑️ Board cleared');
+    showToast('Board cleared');
   }, [roomId, redrawCanvas, showToast]);
 
   // ── Export as PNG ─────────────────────────────────────
@@ -538,7 +544,7 @@ export default function Whiteboard({ roomId, canClear = false }) {
     link.download = `whiteboard-${roomId}-${Date.now()}.png`;
     link.href = exportCanvas.toDataURL('image/png');
     link.click();
-    showToast('📥 Exported as PNG');
+    showToast('Exported as PNG', 'success');
   }, [roomId, showToast]);
 
   // ── Keyboard shortcuts ────────────────────────────────
@@ -584,9 +590,15 @@ export default function Whiteboard({ roomId, canClear = false }) {
   // Render
   // ═════════════════════════════════════════════════════════
 
+  const toolBtn = (active) =>
+    `inline-flex items-center justify-center w-8 h-8 rounded transition-colors duration-state-change cursor-pointer ${
+      active ? 'bg-primary text-on-primary' : 'text-slate-400 hover:text-white hover:bg-white/10'
+    }`;
+  const TOOL_LABELS = { pen: 'Pen', eraser: 'Eraser', line: 'Line', rect: 'Rectangle', circle: 'Circle', text: 'Text' };
+  const drawing = onlineUsers.length || Object.keys(remoteCursors).length + 1;
+
   return (
     <div className="whiteboard-container" ref={containerRef}>
-      {/* ── Main Canvas ─────────────────────────────────── */}
       <canvas
         ref={canvasRef}
         className={`whiteboard-canvas ${tool === 'eraser' ? 'eraser-cursor' : ''}`}
@@ -594,137 +606,185 @@ export default function Whiteboard({ roomId, canClear = false }) {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        aria-label="Collaborative whiteboard"
+        role="img"
       />
 
-      {/* ── Remote Cursors ──────────────────────────────── */}
+      {/* Who is here */}
+      <div className="absolute top-gutter-md right-gutter-lg z-20 flex items-center gap-gutter-sm px-gutter-sm py-1 rounded-full bg-slate-900/80 border border-slate-700/60 backdrop-blur-md">
+        <div className="flex -space-x-2">
+          {onlineUsers.slice(0, 4).map((u) => (
+            <Avatar key={u.userId} user={u} size="sm" className="ring-2 ring-slate-900 rounded-full" />
+          ))}
+        </div>
+        <span className="text-label-md text-slate-300 tabular-nums">{drawing} drawing</span>
+      </div>
+
+      {/* Remote cursors */}
       <div className="wb-cursors-overlay">
         {Object.entries(remoteCursors).map(([uid, cur]) => (
-          <div
-            key={uid}
-            className="wb-remote-cursor"
-            style={{
-              left: cur.x,
-              top: cur.y,
-              '--cursor-color': getCursorColor(uid),
-            }}
-          >
-            <div className="wb-remote-cursor-pointer" />
-            <div className="wb-remote-cursor-label">{cur.username}</div>
+          <div key={uid} className="wb-remote-cursor" style={{ left: cur.x, top: cur.y, '--cursor-color': getCursorColor(uid) }}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--cursor-color)" strokeWidth="2.5" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3 4 21l8-4 8 4-8-18z" />
+            </svg>
+            <span className="wb-remote-cursor-label">{cur.username}</span>
           </div>
         ))}
       </div>
 
-      {/* ── Eraser Cursor ───────────────────────────────── */}
       {tool === 'eraser' && (
-        <div
-          className="wb-eraser-cursor"
-          style={{
-            left: localCursor.x,
-            top: localCursor.y,
-            width: brushSize * 4,
-            height: brushSize * 4,
-          }}
-        />
+        <div className="wb-eraser-cursor" style={{ left: localCursor.x, top: localCursor.y, width: brushSize * 4, height: brushSize * 4 }} />
       )}
 
-      {/* ── Floating Toolbar ────────────────────────────── */}
-      <div className="wb-toolbar">
-        {/* Drawing tools */}
+      {/* Notices (board full, cleared, exported…) */}
+      {toast && (
+        <div
+          role="status"
+          className={`absolute top-gutter-xl left-1/2 -translate-x-1/2 z-30 flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-md border text-body-sm shadow-lg animate-surface-enter ${
+            toast.tone === 'warning'
+              ? 'bg-[#451a03]/95 border-warning/60 text-[#fde68a]'
+              : 'bg-[#1e293b]/95 border-white/10 text-slate-100'
+          }`}
+        >
+          <Icon
+            name={toast.tone === 'warning' ? 'alert-triangle' : toast.tone === 'success' ? 'check-circle' : 'eraser'}
+            className={`w-4 h-4 ${toast.tone === 'warning' ? 'text-warning' : toast.tone === 'success' ? 'text-online' : 'text-slate-400'}`}
+          />
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Floating toolbar */}
+      <div
+        role="toolbar"
+        aria-label="Whiteboard tools"
+        className="absolute bottom-gutter-lg left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-32px)] overflow-x-auto flex items-center gap-gutter-xs p-gutter-xs rounded-md bg-slate-900/85 border border-slate-700/60 backdrop-blur-md shadow-2xl"
+      >
         {['pen', 'eraser', 'line', 'rect', 'circle', 'text'].map((t) => (
           <button
             key={t}
-            className={`wb-tool-btn ${tool === t ? 'active' : ''}`}
-            onClick={() => { setTool(t); setShowColorPicker(false); }}
-            title={`${t.charAt(0).toUpperCase() + t.slice(1)} (${t[0]})`}
+            type="button"
+            className={toolBtn(tool === t)}
+            onClick={() => {
+              setTool(t);
+              setShowColorPicker(false);
+            }}
+            title={`${TOOL_LABELS[t]} (${t[0]})`}
+            aria-label={TOOL_LABELS[t]}
+            aria-pressed={tool === t}
           >
-            {Icons[t]}
+            <span className="w-4 h-4 [&>svg]:w-4 [&>svg]:h-4">{Icons[t]}</span>
           </button>
         ))}
 
-        <div className="wb-toolbar-divider" />
+        <span className="w-px h-6 bg-slate-700 mx-gutter-xs shrink-0" aria-hidden="true" />
 
-        {/* Color picker */}
-        <div className="wb-color-picker-wrap">
-          <div
-            className="wb-color-swatch"
-            style={{ backgroundColor: color }}
-            onClick={() => setShowColorPicker(!showColorPicker)}
-          />
-          {showColorPicker && (
-            <div className="wb-color-dropdown">
-              {COLORS.map((c) => (
-                <div
-                  key={c}
-                  className={`wb-color-option ${color === c ? 'selected' : ''}`}
-                  style={{ backgroundColor: c, color: c }}
-                  onClick={() => { setColor(c); setShowColorPicker(false); }}
+        <div className="flex items-center gap-1.5 px-1">
+          {QUICK_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => {
+                setColor(c);
+                setShowColorPicker(false);
+              }}
+              className={`w-6 h-6 rounded-full shrink-0 cursor-pointer transition-transform hover:scale-110 ${color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900' : ''}`}
+              style={{ backgroundColor: c }}
+              title={`Colour ${c}`}
+              aria-label={`Colour ${c}`}
+              aria-pressed={color === c}
+            />
+          ))}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowColorPicker(!showColorPicker)}
+              className={`w-6 h-6 rounded-full shrink-0 cursor-pointer border-2 border-dashed border-slate-500 flex items-center justify-center text-slate-300 hover:text-white ${
+                !QUICK_COLORS.includes(color) ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900' : ''
+              }`}
+              style={!QUICK_COLORS.includes(color) ? { backgroundColor: color } : undefined}
+              title="More colours"
+              aria-label="More colours"
+              aria-expanded={showColorPicker}
+            >
+              {QUICK_COLORS.includes(color) && <Icon name="plus" className="w-3 h-3" />}
+            </button>
+            {showColorPicker && (
+              <div className="absolute bottom-full mb-gutter-sm left-1/2 -translate-x-1/2 p-gutter-sm rounded-md bg-slate-900 border border-slate-700 shadow-2xl grid grid-cols-6 gap-1.5 w-max animate-surface-enter">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`w-6 h-6 rounded-full cursor-pointer hover:scale-110 transition-transform ${color === c ? 'ring-2 ring-white' : ''}`}
+                    style={{ backgroundColor: c }}
+                    onClick={() => {
+                      setColor(c);
+                      setShowColorPicker(false);
+                    }}
+                    aria-label={`Colour ${c}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => {
+                    setColor(e.target.value);
+                    setShowColorPicker(false);
+                  }}
+                  className="col-span-6 w-full h-7 rounded-sm cursor-pointer bg-transparent border-0"
+                  title="Custom colour"
+                  aria-label="Custom colour"
                 />
-              ))}
-              <input
-                type="color"
-                value={color}
-                onChange={(e) => { setColor(e.target.value); setShowColorPicker(false); }}
-                style={{
-                  gridColumn: 'span 2',
-                  width: '100%',
-                  height: 28,
-                  border: 'none',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  background: 'transparent',
-                }}
-                title="Custom color"
-              />
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Brush size */}
-        <div className="wb-size-control">
-          <span className="wb-size-label">{brushSize}</span>
+        <span className="w-px h-6 bg-slate-700 mx-gutter-xs shrink-0" aria-hidden="true" />
+
+        <label className="flex items-center gap-gutter-sm px-1 text-label-md text-slate-400 shrink-0">
+          Size
           <input
             type="range"
-            className="wb-size-slider"
+            className="wc-range w-20"
             min="1"
             max="30"
             value={brushSize}
             onChange={(e) => setBrushSize(Number(e.target.value))}
+            style={{ '--wc-progress': `${((brushSize - 1) / 29) * 100}%` }}
+            aria-valuetext={`${brushSize} pixels`}
           />
-        </div>
+          <span className="w-5 text-mono-sm font-mono text-slate-300 tabular-nums">{brushSize}</span>
+        </label>
 
-        <div className="wb-toolbar-divider" />
+        <span className="w-px h-6 bg-slate-700 mx-gutter-xs shrink-0" aria-hidden="true" />
 
-        {/* Actions */}
-        <button className="wb-tool-btn" onClick={handleUndo} title="Undo (Ctrl+Z)">
-          {Icons.undo}
+        <button type="button" className={toolBtn(false)} onClick={handleUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+          <Icon name="undo" className="w-4 h-4" />
         </button>
-        <button className="wb-tool-btn" onClick={handleRedo} title="Redo (Ctrl+Y)">
-          {Icons.redo}
+        <button type="button" className={toolBtn(false)} onClick={handleRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
+          <Icon name="redo" className="w-4 h-4" />
         </button>
-
-        <div className="wb-toolbar-divider" />
 
         {canClear && (
-          <button className="wb-tool-btn danger" onClick={() => setShowClearConfirm(true)} title="Clear board">
-            {Icons.trash}
+          <button type="button" onClick={() => setShowClearConfirm(true)} title="Clear board" className="shrink-0 px-gutter-sm h-8 rounded text-label-md text-[#fecaca] hover:bg-red-500/15 cursor-pointer whitespace-nowrap">
+            Clear board
           </button>
         )}
-        <button className="wb-tool-btn" onClick={handleExport} title="Export as PNG">
-          {Icons.download}
+        <button type="button" onClick={handleExport} title="Export as PNG" className="shrink-0 inline-flex items-center gap-1.5 px-gutter-md h-8 rounded bg-primary text-on-primary hover:bg-brand-indigo text-label-md cursor-pointer whitespace-nowrap">
+          <Icon name="download" className="w-4 h-4" />
+          Export PNG
         </button>
       </div>
 
-      {/* ── Text Input Overlay ──────────────────────────── */}
       {textInput && (
-        <div
-          className="wb-text-input-overlay"
-          style={{ left: textInput.x, top: textInput.y }}
-        >
+        <div className="wb-text-input-overlay" style={{ left: textInput.x, top: textInput.y }}>
           <textarea
             className="wb-text-input"
-            style={{ color, fontSize: (brushSize * 4) || 16 }}
+            style={{ color, fontSize: brushSize * 4 || 16 }}
             autoFocus
             rows={1}
+            aria-label="Whiteboard text"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -734,41 +794,23 @@ export default function Whiteboard({ roomId, canClear = false }) {
               }
             }}
             onBlur={(e) => handleTextSubmit(e.target.value)}
-            placeholder="Type here..."
+            placeholder="Type here…"
           />
         </div>
       )}
 
-      {/* ── Clear Confirm Dialog ────────────────────────── */}
       {showClearConfirm && (
-        <div className="wb-confirm-overlay" onClick={() => setShowClearConfirm(false)}>
-          <div className="wb-confirm-box" onClick={(e) => e.stopPropagation()}>
-            <h3>Clear Whiteboard?</h3>
-            <p>This will erase everything for all users in the room. This action cannot be undone.</p>
-            <div className="wb-confirm-actions">
-              <button className="wb-confirm-btn cancel" onClick={() => setShowClearConfirm(false)}>
-                Cancel
-              </button>
-              <button className="wb-confirm-btn confirm" onClick={handleClear}>
-                Clear All
-              </button>
-            </div>
+        <Modal title="Clear whiteboard?" description="This erases everything for everyone in the room. It cannot be undone." icon="trash" iconTone="danger" onClose={() => setShowClearConfirm(false)}>
+          <div className="flex justify-end gap-gutter-sm">
+            <button type="button" onClick={() => setShowClearConfirm(false)} className={btn.ghost}>
+              Cancel
+            </button>
+            <button type="button" onClick={handleClear} className={`${btn.danger} py-1.5 text-label-md`}>
+              Clear all
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
-
-      {/* ── Toast ───────────────────────────────────────── */}
-      {toast && <div className="wb-toast">{toast}</div>}
-
-      {/* ── Status Bar ──────────────────────────────────── */}
-      <div className="wb-status-bar">
-        <div className="wb-status-dot" />
-        <span>Collaborative Whiteboard</span>
-        <span>·</span>
-        <span>{Object.keys(remoteCursors).length + 1} active</span>
-        <span>·</span>
-        <span>{strokesRef.current.length} strokes</span>
-      </div>
     </div>
   );
 }

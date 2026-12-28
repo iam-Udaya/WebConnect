@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import { formatRelativeTime } from '../utils/time';
 import api from '../api/axios';
 
 export default function SearchPanel({ roomId, onClose, onSelectMessage }) {
@@ -46,130 +48,95 @@ export default function SearchPanel({ roomId, onClose, onSelectMessage }) {
     };
   }, [query, roomId]);
 
-  const formatTime = (dateString) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const isToday = date.toDateString() === now.toDateString();
-    if (isToday) {
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) +
-      ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
-
-  // Highlight matching text
-  const highlightText = (text, searchQuery) => {
-    if (!searchQuery.trim()) return text;
-    const regex = new RegExp(`(${searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-    const parts = text.split(regex);
-    return parts.map((part, i) =>
-      regex.test(part) ? (
-        <mark key={i} className="bg-amber-400/30 text-amber-300 rounded-sm px-0.5">{part}</mark>
+  // Highlight matching text (case-insensitive, no stateful global regex).
+  const highlightText = (text = '', searchQuery) => {
+    const q = searchQuery.trim();
+    if (!q) return text;
+    const regex = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+    return text.split(regex).map((part, i) =>
+      part.toLowerCase() === q.toLowerCase() ? (
+        <mark key={i} className="bg-warning/30 text-on-surface rounded-sm px-0.5">
+          {part}
+        </mark>
       ) : (
         part
       )
     );
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') onClose();
-  };
+  const empty = (icon, title, text) => (
+    <div className="flex flex-col items-center text-center gap-gutter-sm py-section px-gutter-lg">
+      <div className="w-12 h-12 rounded-md bg-surface-container text-on-surface-variant flex items-center justify-center">
+        <Icon name={icon} className="w-6 h-6" />
+      </div>
+      <p className="text-title-md text-on-surface">{title}</p>
+      <p className="text-body-sm text-on-surface-variant">{text}</p>
+    </div>
+  );
 
   return (
-    <div className="absolute inset-0 bg-slate-950/95 backdrop-blur-md z-30 flex flex-col">
-      {/* Search Header */}
-      <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-3">
-        <svg className="w-5 h-5 text-indigo-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
+    <div className="absolute inset-0 z-30 flex flex-col bg-surface/95 backdrop-blur-md animate-surface-enter" role="dialog" aria-label="Search messages">
+      <div className="h-12 shrink-0 px-gutter-lg md:px-gutter-xl flex items-center gap-gutter-md border-b border-outline-variant/60">
+        <Icon name="search" className="w-[18px] h-[18px] text-brand-indigo" />
         <input
           ref={inputRef}
-          type="text"
+          type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Search messages in this room..."
-          className="flex-1 bg-transparent text-white placeholder-slate-500 focus:outline-none text-sm"
+          onKeyDown={(e) => e.key === 'Escape' && onClose()}
+          placeholder="Search messages in this room…"
+          aria-label="Search messages in this room"
+          className="flex-1 bg-transparent text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none"
         />
         {query && (
-          <button
-            onClick={() => setQuery('')}
-            className="text-slate-500 hover:text-slate-300 text-xs px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
-          >
+          <button type="button" onClick={() => setQuery('')} className="text-label-md text-on-surface-variant hover:text-on-surface px-gutter-sm py-1 rounded hover:bg-surface-container cursor-pointer">
             Clear
           </button>
         )}
-        <button
-          onClick={onClose}
-          className="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800 transition-colors"
-        >
+        <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-label-md text-on-surface-variant hover:text-on-surface px-gutter-sm py-1 rounded border border-outline-variant/70 hover:bg-surface-container cursor-pointer" aria-label="Close search">
           Esc
         </button>
       </div>
 
-      {/* Results */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-              <p className="text-slate-500 text-xs">Searching...</p>
-            </div>
+          <div className="flex justify-center py-section" aria-busy="true">
+            <span className="w-5 h-5 border-2 border-brand-indigo border-t-transparent rounded-full animate-spin" />
           </div>
         ) : results.length > 0 ? (
-          <div className="divide-y divide-slate-800/60">
-            <div className="px-4 py-2 bg-slate-900/40">
-              <span className="text-[11px] text-slate-500 font-medium">
-                {results.length} result{results.length !== 1 ? 's' : ''} found
-              </span>
-            </div>
-            {results.map((msg) => (
-              <button
-                key={msg._id}
-                onClick={() => {
-                  if (onSelectMessage) onSelectMessage(msg._id);
-                  onClose();
-                }}
-                className="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors group"
-              >
-                <div className="flex items-start gap-3">
-                  <Avatar user={msg.sender} size="sm" className="mt-0.5" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className="text-xs font-semibold text-slate-300">
-                        {msg.sender?.username}
-                      </span>
-                      <span className="text-[10px] text-slate-600">
-                        {formatTime(msg.createdAt)}
-                      </span>
+          <div>
+            <p className="px-gutter-lg md:px-gutter-xl py-gutter-sm text-label-md text-on-surface-variant" aria-live="polite">
+              {results.length} result{results.length !== 1 ? 's' : ''}
+            </p>
+            <ul className="divide-y divide-outline-variant/40">
+              {results.map((msg) => (
+                <li key={msg._id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSelectMessage) onSelectMessage(msg._id);
+                      onClose();
+                    }}
+                    className="group w-full text-left px-gutter-lg md:px-gutter-xl py-gutter-md flex items-start gap-gutter-md hover:bg-surface-container/60 transition-colors duration-state-change cursor-pointer"
+                  >
+                    <Avatar user={msg.sender} size="md" />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline gap-gutter-sm">
+                        <span className="text-label-md text-on-surface">{msg.sender?.username}</span>
+                        <span className="text-label-md text-on-surface-variant tabular-nums">{formatRelativeTime(msg.createdAt)}</span>
+                      </div>
+                      <p className="text-body-sm text-on-surface-variant truncate group-hover:text-on-surface">{highlightText(msg.content, query)}</p>
                     </div>
-                    <p className="text-sm text-slate-400 truncate group-hover:text-slate-300 transition-colors">
-                      {highlightText(msg.content, query)}
-                    </p>
-                  </div>
-                  <svg className="w-4 h-4 text-slate-600 group-hover:text-indigo-400 flex-shrink-0 mt-1 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-              </button>
-            ))}
+                    <Icon name="chevron-right" className="w-4 h-4 mt-1 text-on-surface-variant group-hover:text-brand-indigo" />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
-        ) : searched && !loading ? (
-          <div className="flex items-center justify-center py-16">
-            <div className="text-center">
-              <div className="text-3xl mb-3">🔍</div>
-              <p className="text-slate-400 font-medium text-sm">No messages found</p>
-              <p className="text-slate-600 text-xs mt-1">Try a different search term</p>
-            </div>
-          </div>
+        ) : searched ? (
+          empty('search', 'No messages found', 'Try a different word or phrase.')
         ) : (
-          <div className="flex items-center justify-center py-16">
-            <div className="text-center">
-              <div className="text-3xl mb-3">💬</div>
-              <p className="text-slate-400 font-medium text-sm">Search messages</p>
-              <p className="text-slate-600 text-xs mt-1">Type to find messages in this room</p>
-            </div>
-          </div>
+          empty('message-square', 'Search messages', 'Type to find messages in this room.')
         )}
       </div>
     </div>

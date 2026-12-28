@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import SidePanel from './SidePanel';
+import { formatRelativeTime } from '../utils/time';
 import MessageAttachment from './MessageAttachment';
 import { formatAndSanitizeMessage, handleFormattedMessageClick } from '../utils/sanitize';
 import api from '../api/axios';
@@ -71,102 +74,94 @@ export default function ThreadPanel({ parentMessage, onClose, onSendFailed, curr
     });
   };
 
-  const formatTime = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
-
   if (!parentMessage) return null;
 
+  const Body = ({ msg, compact }) => (
+    <>
+      {msg.fileUrl && (
+        <div className="mt-gutter-xs">
+          <MessageAttachment msg={msg} variant="compact" />
+        </div>
+      )}
+      {msg.content && (
+        <div
+          onClick={handleFormattedMessageClick}
+          className={`wc-message ${compact ? 'text-body-sm' : 'text-body-md'} text-on-surface break-words select-text`}
+          dangerouslySetInnerHTML={{ __html: formatAndSanitizeMessage(msg.content, currentUser?.username) }}
+        />
+      )}
+    </>
+  );
+
   return (
-    <div className="w-80 md:w-96 bg-slate-900 border-l border-slate-800 flex flex-col h-full z-30 select-none shadow-2xl">
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-900/90 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <span className="text-indigo-400 font-bold">💬</span>
-          <h3 className="text-white font-semibold text-sm">Thread</h3>
-        </div>
-        <button
-          onClick={onClose}
-          className="text-slate-400 hover:text-white text-xs px-2 py-1 rounded-lg hover:bg-slate-800 transition-colors"
-          title="Close thread"
-        >
-          ✕
-        </button>
-      </div>
-
-      {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Original Parent Message */}
-        <div className="p-3.5 bg-slate-800/80 rounded-xl border border-slate-700/60 flex flex-col gap-2">
-          <div className="flex items-center gap-2.5">
-            <Avatar user={parentMessage.sender} size="sm" />
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-200">
-                {parentMessage.sender?.username}
-              </span>
-              <span className="text-[10px] text-slate-500">
-                {formatTime(parentMessage.createdAt)}
-              </span>
+    <SidePanel
+      title="Thread"
+      icon="message-square"
+      onClose={onClose}
+      footer={
+        <form onSubmit={handleSendReply} className="flex items-center gap-gutter-xs p-gutter-xs pl-gutter-sm rounded-md bg-surface-container border border-outline-variant/70 focus-within:border-brand-indigo/70">
+          <input
+            type="text"
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            placeholder="Reply in thread…"
+            aria-label="Reply in thread"
+            maxLength={1000}
+            className="flex-1 min-w-0 bg-transparent px-gutter-xs py-1.5 text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!replyText.trim() || sending}
+            aria-label="Send reply"
+            className="inline-flex items-center justify-center w-9 h-8 rounded bg-primary text-on-primary hover:bg-brand-indigo disabled:opacity-40 cursor-pointer"
+          >
+            <Icon name="send" className="w-4 h-4" />
+          </button>
+        </form>
+      }
+    >
+      <div className="p-gutter-lg flex flex-col gap-gutter-lg">
+        <div className="flex gap-gutter-md">
+          <Avatar user={parentMessage.sender} size="lg" />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-baseline gap-gutter-sm">
+              <span className="text-label-lg text-on-surface">{parentMessage.sender?.username}</span>
+              <span className="text-label-md text-on-surface-variant tabular-nums">{formatRelativeTime(parentMessage.createdAt)}</span>
             </div>
+            <Body msg={parentMessage} />
           </div>
-
-          {parentMessage.fileUrl && (
-            <div className="mt-1">
-              <MessageAttachment msg={parentMessage} variant="compact" />
-            </div>
-          )}
-
-          {parentMessage.content && (
-            <div
-              onClick={handleFormattedMessageClick}
-              className="text-xs text-slate-300 leading-relaxed break-words"
-              dangerouslySetInnerHTML={{
-                __html: formatAndSanitizeMessage(parentMessage.content, currentUser?.username),
-              }}
-            />
-          )}
         </div>
 
-        {/* Divider */}
-        <div className="flex items-center gap-2">
-          <div className="flex-1 h-px bg-slate-800" />
-          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-            {replies.length} {replies.length === 1 ? 'Reply' : 'Replies'}
+        <div className="flex items-center gap-gutter-sm">
+          <div className="flex-1 h-px bg-outline-variant/60" />
+          <span className="text-label-sm uppercase tracking-wider text-on-surface-variant">
+            {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
           </span>
-          <div className="flex-1 h-px bg-slate-800" />
+          <div className="flex-1 h-px bg-outline-variant/60" />
         </div>
 
-        {/* Thread Replies List */}
         {loading ? (
-          <div className="py-8 flex justify-center">
-            <div className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+          <div className="py-gutter-xl flex justify-center" aria-busy="true">
+            <span className="w-5 h-5 border-2 border-brand-indigo border-t-transparent rounded-full animate-spin" />
           </div>
         ) : replies.length === 0 ? (
-          <div className="py-6 text-center text-slate-500 text-xs italic">
-            No replies yet. Start the conversation!
-          </div>
+          <p className="py-gutter-lg text-center text-body-sm text-on-surface-variant">No replies yet. Start the conversation.</p>
         ) : (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-gutter-md">
             {replies.map((reply) => {
               const isOwn = reply.sender?._id === currentUser?._id;
               return (
-                <div key={reply._id} className="flex gap-2.5 items-start">
-                  <Avatar user={reply.sender} size="xs" className="mt-0.5" />
-                  <div className="flex-1 min-w-0 bg-slate-800/60 rounded-xl p-2.5 border border-slate-700/40">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-xs font-semibold text-indigo-300">
-                        {reply.sender?.username} {isOwn && <span className="text-[9px] text-slate-500">(you)</span>}
+                <div key={reply._id} className="flex gap-gutter-sm">
+                  <Avatar user={reply.sender} size="md" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-baseline gap-gutter-sm">
+                      <span className="text-label-md text-on-surface">
+                        {reply.sender?.username}
+                        {isOwn && <span className="text-on-surface-variant font-normal"> (you)</span>}
                       </span>
-                      <span className="text-[10px] text-slate-500">{formatTime(reply.createdAt)}</span>
+                      <span className="text-label-md text-on-surface-variant tabular-nums">{formatRelativeTime(reply.createdAt)}</span>
                     </div>
-                    <div
-                      onClick={handleFormattedMessageClick}
-                      className="text-xs text-slate-200 leading-relaxed break-words"
-                      dangerouslySetInnerHTML={{
-                        __html: formatAndSanitizeMessage(reply.content, currentUser?.username),
-                      }}
-                    />
+                    <Body msg={reply} compact />
                   </div>
                 </div>
               );
@@ -175,25 +170,6 @@ export default function ThreadPanel({ parentMessage, onClose, onSendFailed, curr
         )}
         <div ref={bottomRef} />
       </div>
-
-      {/* Reply Input Bar */}
-      <form onSubmit={handleSendReply} className="p-3 border-t border-slate-800 bg-slate-900/90 flex gap-2">
-        <input
-          type="text"
-          value={replyText}
-          onChange={(e) => setReplyText(e.target.value)}
-          placeholder="Reply in thread..."
-          maxLength={1000}
-          className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-        />
-        <button
-          type="submit"
-          disabled={!replyText.trim() || sending}
-          className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold rounded-xl transition-all shadow-md shadow-indigo-600/30"
-        >
-          Send
-        </button>
-      </form>
-    </div>
+    </SidePanel>
   );
 }

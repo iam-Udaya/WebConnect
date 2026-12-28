@@ -49,7 +49,7 @@ const EMOJI_CATALOG = [
 
 const CATEGORIES = ['All', 'Smileys', 'Gestures', 'Symbols', 'Objects'];
 
-export default function EmojiPickerPopover({ onSelect, onClose, alignRight = false }) {
+export default function EmojiPickerPopover({ onSelect, onClose, alignRight = false, openUp = false }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const containerRef = useRef(null);
@@ -89,9 +89,9 @@ export default function EmojiPickerPopover({ onSelect, onClose, alignRight = fal
       ref={containerRef}
       role="dialog"
       aria-label="Emoji picker"
-      className={`absolute top-full mt-1.5 ${
+      className={`absolute ${openUp ? 'bottom-full mb-gutter-sm' : 'top-full mt-1.5'} ${
         alignRight ? 'right-0' : 'left-0'
-      } w-64 bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-2xl shadow-2xl p-2.5 z-40`}
+      } w-64 rounded-md bg-surface-container border border-outline-variant/60 shadow-2xl p-gutter-sm z-40 animate-surface-enter`}
     >
       {/* Search Input */}
       <input
@@ -100,7 +100,8 @@ export default function EmojiPickerPopover({ onSelect, onClose, alignRight = fal
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Search emojis..."
-        className="w-full px-2.5 py-1.5 mb-2 bg-slate-800 border border-slate-700/80 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        aria-label="Search emojis"
+        className="w-full px-gutter-sm py-1.5 mb-gutter-sm rounded bg-surface-lowest border border-outline-variant text-body-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-brand-indigo"
       />
 
       {/* Category Tabs */}
@@ -110,10 +111,9 @@ export default function EmojiPickerPopover({ onSelect, onClose, alignRight = fal
             key={cat}
             type="button"
             onClick={() => setCategory(cat)}
-            className={`px-2 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap transition-colors ${
-              category === cat
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+            aria-pressed={category === cat}
+            className={`px-2 py-0.5 rounded-sm text-label-md whitespace-nowrap transition-colors duration-state-change cursor-pointer ${
+              category === cat ? 'bg-primary text-on-primary' : 'bg-surface-high/60 text-on-surface-variant hover:text-on-surface'
             }`}
           >
             {cat}
@@ -123,7 +123,7 @@ export default function EmojiPickerPopover({ onSelect, onClose, alignRight = fal
 
       {/* Emoji Grid */}
       {filtered.length === 0 ? (
-        <p className="text-center text-slate-500 text-xs py-4">No emojis found</p>
+        <p className="text-center text-on-surface-variant text-body-sm py-4">No emojis found</p>
       ) : (
         <div className="grid grid-cols-7 gap-1 max-h-44 overflow-y-auto">
           {filtered.map((item) => (
@@ -134,7 +134,7 @@ export default function EmojiPickerPopover({ onSelect, onClose, alignRight = fal
                 onSelect(item.emoji);
                 onClose();
               }}
-              className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-800 text-base transition-transform hover:scale-110"
+              className="w-7 h-7 flex items-center justify-center rounded text-base hover:bg-surface-high transition-transform hover:scale-110 cursor-pointer"
               title={item.name}
             >
               {item.emoji}

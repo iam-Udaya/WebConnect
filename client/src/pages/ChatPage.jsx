@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import Navbar from '../components/Navbar';
 import RoomList from '../components/RoomList';
 import MessageList from '../components/MessageList';
 import MessageInput from '../components/MessageInput';
@@ -13,8 +12,11 @@ import PinnedMessagesBar from '../components/PinnedMessagesBar';
 import StarredPanel from '../components/StarredPanel';
 import RoomManageModal from '../components/RoomManageModal';
 import VideoCallModal from '../components/VideoCallModal';
+import TypingIndicator from '../components/TypingIndicator';
+import Icon from '../components/Icon';
+import { btn, pill, segment, alert } from '../ui/styles';
 import { playSentSound, playReceivedSound, playMentionSound } from '../utils/sounds';
-import { getSocket } from '../socket';
+import { getSocket, getSocketStatus, onSocketStatus } from '../socket';
 import api from '../api/axios';
 
 const PAGE_SIZE = 50;
@@ -56,6 +58,8 @@ export default function ChatPage() {
   const [serverNotice, setServerNotice] = useState('');
   const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState(getSocketStatus);
+  useEffect(() => onSocketStatus(setConnectionStatus), []);
   const [pageVisible, setPageVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
   const noticeTimerRef = useRef(null);
   const sentReadRef = useRef(new Set());
@@ -432,7 +436,7 @@ export default function ChatPage() {
       if (!canNotify()) return;
       try {
         if ((document.hidden || force) && Notification.permission === 'granted') {
-          const n = new Notification(title, { body, icon: '/vite.svg' });
+          const n = new Notification(title, { body, icon: '/favicon.svg' });
           n.onclick = () => { window.focus(); n.close(); };
         }
       } catch {
@@ -666,281 +670,208 @@ export default function ChatPage() {
     return merged;
   }, [activeUser, allUsers, onlineUsers, roomId, user?._id]);
 
+  const headerBtn = (active) =>
+    `inline-flex items-center gap-1.5 h-8 px-gutter-md rounded border text-label-md transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+      active
+        ? 'bg-primary-container text-on-primary-container border-brand-indigo/40'
+        : 'bg-surface-container/60 text-on-surface-variant border-outline-variant/70 hover:text-on-surface hover:bg-surface-container'
+    }`;
+
+  const chatEnabled = view !== 'whiteboard' && (roomId || activeUser);
+  const dragHandlers = {
+    onDragEnter: (e) => {
+      if (!chatEnabled) return;
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+        dragCounterRef.current += 1;
+        setIsDraggingFile(true);
+      }
+    },
+    onDragOver: (e) => {
+      if (chatEnabled && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+    },
+    onDragLeave: (e) => {
+      if (!chatEnabled) return;
+      e.preventDefault();
+      dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+      if (dragCounterRef.current === 0) setIsDraggingFile(false);
+    },
+    onDrop: (e) => {
+      if (!chatEnabled) return;
+      e.preventDefault();
+      dragCounterRef.current = 0;
+      setIsDraggingFile(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) setDroppedFile(file);
+    },
+  };
+
+  const activeDmOnline = activeUser ? Object.values(onlineUsers).flat().some((u) => u.userId === activeUser._id) : false;
+
   return (
-    <div className="h-screen flex flex-col bg-slate-950 overflow-hidden select-none">
-      <Navbar
-        roomName={activeRoom ? activeRoom.name : activeUser ? `@${activeUser.username}` : null}
-        onToggleSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
-      />
+    <div className="h-screen flex bg-surface overflow-hidden">
+      {/* Mobile drawer backdrop */}
+      {isMobileSidebarOpen && (
+        <div onClick={() => setIsMobileSidebarOpen(false)} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden" aria-hidden="true" />
+      )}
 
-      <div className="flex flex-1 overflow-hidden relative">
-        {/* Mobile Backdrop */}
-        {isMobileSidebarOpen && (
-          <div
-            onClick={() => setIsMobileSidebarOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden"
-          />
-        )}
+      {/* Sidebar (drawer on mobile) */}
+      <div
+        className={`fixed inset-y-0 left-0 z-50 md:static md:z-auto transition-transform duration-surface-enter ease-surface-enter flex flex-col h-full ${
+          isMobileSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        <RoomList
+          rooms={rooms}
+          activeRoomId={activeRoom?._id}
+          activeUserId={activeUser?._id}
+          onSelectRoom={(room) => {
+            handleSelectRoom(room);
+            setIsMobileSidebarOpen(false);
+          }}
+          onSelectUser={(u) => {
+            handleSelectUser(u);
+            setIsMobileSidebarOpen(false);
+          }}
+          onRoomCreated={(room) => {
+            handleRoomCreated(room);
+            setIsMobileSidebarOpen(false);
+          }}
+          onlineUsers={onlineUsers}
+          unreadCounts={unreadCounts}
+          connectionStatus={connectionStatus}
+        />
+      </div>
 
-        {/* Sidebar Drawer */}
-        <div
-          className={`fixed inset-y-0 left-0 z-50 md:static md:z-auto transition-transform duration-200 ease-in-out flex flex-col h-full ${
-            isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-          }`}
-        >
-          <RoomList
-            rooms={rooms}
-            activeRoomId={activeRoom?._id}
-            activeUserId={activeUser?._id}
-            onSelectRoom={(room) => {
-              handleSelectRoom(room);
-              setIsMobileSidebarOpen(false);
-            }}
-            onSelectUser={(user) => {
-              handleSelectUser(user);
-              setIsMobileSidebarOpen(false);
-            }}
-            onRoomCreated={(room) => {
-              handleRoomCreated(room);
-              setIsMobileSidebarOpen(false);
-            }}
-            onlineUsers={onlineUsers}
-            unreadCounts={unreadCounts}
-          />
-        </div>
-
-        {/* Chat Area */}
-        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          {/* Room Header */}
-          {activeRoom ? (
-            <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/60 backdrop-blur-md flex items-center justify-between">
-              <div>
-                <h2 className="text-white font-semibold text-base flex items-center gap-1.5">
-                  <span className="text-indigo-400">{activeRoom.isPrivate ? '🔒' : '#'}</span> {activeRoom.name}
-                </h2>
-                {activeRoom.description && (
-                  <p className="text-slate-400 text-xs mt-0.5">{activeRoom.description}</p>
-                )}
+      {/* Main column */}
+      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+        <header className="h-14 shrink-0 px-gutter-md md:px-gutter-xl flex items-center justify-between gap-gutter-sm md:gap-gutter-md bg-surface-container/80 backdrop-blur-md border-b border-outline-variant/60">
+          <div className="flex-1 flex items-center gap-gutter-sm min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen((prev) => !prev)}
+              className="md:hidden inline-flex items-center justify-center w-8 h-8 -ml-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
+              aria-label="Toggle channels sidebar"
+            >
+              <Icon name="menu" className="w-5 h-5" />
+            </button>
+            {activeRoom ? (
+              <div className="min-w-0">
+                <h1 className="flex items-center gap-1.5 text-title-md text-on-surface">
+                  <Icon name={activeRoom.isPrivate ? 'lock' : 'hash'} className="w-4 h-4 text-brand-indigo" />
+                  <span className="truncate">{activeRoom.name}</span>
+                </h1>
+                {activeRoom.description && <p className="hidden sm:block text-label-md text-on-surface-variant truncate">{activeRoom.description}</p>}
               </div>
-              <div className="flex items-center gap-3">
-                {/* Chat / Whiteboard Toggle */}
-                <div className="flex items-center bg-slate-800/60 border border-slate-700/50 rounded-xl p-0.5">
-                  <button
-                    onClick={() => setView('chat')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
-                      view === 'chat'
-                        ? 'bg-indigo-500/20 text-indigo-300 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-300'
-                    }`}
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                    </svg>
-                    Chat
-                  </button>
-                  <button
-                    onClick={() => setView('whiteboard')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
-                      view === 'whiteboard'
-                        ? 'bg-violet-500/20 text-violet-300 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-300'
-                    }`}
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 19l7-7 3 3-7 7-3-3z" /><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" /><path d="M2 2l7.586 7.586" /><circle cx="11" cy="11" r="2" />
-                    </svg>
-                    Whiteboard
-                  </button>
+            ) : activeUser ? (
+              <div className="flex items-center gap-gutter-md min-w-0">
+                <Avatar user={activeUser} size="lg" online={activeDmOnline} />
+                <div className="min-w-0">
+                  <h1 className="text-title-md text-on-surface truncate">@{activeUser.username}</h1>
+                  <p className="text-label-md text-on-surface-variant">Private 1-on-1 Direct Message</p>
                 </div>
-                {/* Starred Messages Button */}
-                <button
-                  onClick={() => setShowStarred((s) => !s)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 border ${
-                    showStarred
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                      : 'text-slate-400 hover:text-slate-300 border-slate-700/50 hover:bg-slate-800/60'
-                  }`}
-                  title="View your starred messages"
-                >
-                  <span>⭐</span>
-                  <span className="hidden sm:inline">Starred</span>
+              </div>
+            ) : (
+              <h1 className="text-title-md text-on-surface-variant">Pick a room or a person</h1>
+            )}
+          </div>
+
+          {activeRoom ? (
+            <div className="flex items-center gap-1 sm:gap-gutter-sm shrink-0">
+              <div className={segment.wrap} role="group" aria-label="View">
+                <button type="button" onClick={() => setView('chat')} aria-pressed={view === 'chat'} className={`${segment.item} max-sm:px-gutter-sm ${view === 'chat' ? segment.on : segment.off}`} aria-label="Chat" title="Chat">
+                  <Icon name="message-square" className="w-4 h-4 sm:hidden" />
+                  <span className="hidden sm:inline">Chat</span>
                 </button>
-                {/* Search Button */}
-                <button
-                  onClick={() => setShowSearch((s) => !s)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 border ${
-                    showSearch
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                      : 'text-slate-400 hover:text-slate-300 border-slate-700/50 hover:bg-slate-800/60'
-                  }`}
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
-                  </svg>
-                  Search
-                </button>
-                {onlineUsersInRoom.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRoomModalTab('members')}
-                    className="flex items-center gap-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1 rounded-full transition-colors"
-                    title="View room members"
-                  >
-                    <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-                    <span className="text-emerald-400 text-xs font-medium">
-                      {onlineUsersInRoom.length} online
-                    </span>
-                  </button>
-                )}
-                {/* Room Members & Settings Button */}
-                <button
-                  type="button"
-                  onClick={() => setRoomModalTab('settings')}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white border border-slate-700/50 hover:bg-slate-800/60 transition-all"
-                  title="Room members & settings"
-                >
-                  <span>⚙️</span>
+                <button type="button" onClick={() => setView('whiteboard')} aria-pressed={view === 'whiteboard'} className={`${segment.item} max-sm:px-gutter-sm ${view === 'whiteboard' ? segment.on : segment.off}`} aria-label="Whiteboard" title="Whiteboard">
+                  <Icon name="pencil" className="w-4 h-4 sm:hidden" />
+                  <span className="hidden sm:inline">Whiteboard</span>
                 </button>
               </div>
+              <button type="button" onClick={() => setShowStarred((s) => !s)} className={`${headerBtn(showStarred)} max-sm:border-transparent max-sm:bg-transparent max-sm:px-gutter-sm`} title="View your starred messages" aria-label="Starred messages" aria-pressed={showStarred}>
+                <Icon name="star" className="w-4 h-4" filled={showStarred} />
+                <span className="hidden lg:inline">Starred</span>
+              </button>
+              <button type="button" onClick={() => setShowSearch((s) => !s)} className={`${headerBtn(showSearch)} max-sm:border-transparent max-sm:bg-transparent max-sm:px-gutter-sm`} title="Search messages" aria-label="Search messages" aria-pressed={showSearch}>
+                <Icon name="search" className="w-4 h-4" />
+                <span className="hidden lg:inline">Search</span>
+              </button>
+              {onlineUsersInRoom.length > 0 && (
+                <button type="button" onClick={() => setRoomModalTab('members')} className={`${pill.online} py-1 hover:brightness-110 cursor-pointer`} title="View room members">
+                  <span className="w-1.5 h-1.5 rounded-full bg-online" aria-hidden="true" />
+                  {onlineUsersInRoom.length}<span className="hidden sm:inline"> online</span>
+                </button>
+              )}
+              <button type="button" onClick={() => setRoomModalTab('settings')} className={btn.icon} title="Room members & settings" aria-label="Room members & settings">
+                <Icon name="settings" className="w-[18px] h-[18px]" />
+              </button>
             </div>
           ) : activeUser ? (
-            <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/60 backdrop-blur-md flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <Avatar user={activeUser} size="md" />
-                <div>
-                  <h2 className="text-white font-semibold text-base">@{activeUser.username}</h2>
-                  <p className="text-indigo-400 text-xs font-medium">Private 1-on-1 Direct Message</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'audio' })
-                  }
-                  disabled={Boolean(callSession)}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-300 border border-slate-700/60 hover:border-emerald-500/40 disabled:opacity-40 transition-all"
-                  title="Start voice call"
-                >
-                  <span>📞</span>
-                  <span className="hidden sm:inline">Call</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'video' })
-                  }
-                  disabled={Boolean(callSession)}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-indigo-600/20 text-slate-300 hover:text-indigo-300 border border-slate-700/60 hover:border-indigo-500/40 disabled:opacity-40 transition-all"
-                  title="Start video call"
-                >
-                  <span>📹</span>
-                  <span className="hidden sm:inline">Video</span>
-                </button>
-                <button
-                  onClick={() => setShowStarred((s) => !s)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 border ${
-                    showStarred
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                      : 'text-slate-400 hover:text-slate-300 border-slate-700/50 hover:bg-slate-800/60'
-                  }`}
-                  title="View your starred messages"
-                >
-                  <span>⭐</span>
-                  <span className="hidden sm:inline">Starred</span>
-                </button>
-              </div>
+            <div className="flex items-center gap-gutter-sm shrink-0">
+              <button type="button" onClick={() => setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'audio' })} disabled={Boolean(callSession)} className={headerBtn(false)} title="Start voice call">
+                <Icon name="phone" className="w-4 h-4" />
+                <span className="hidden sm:inline">Call</span>
+              </button>
+              <button type="button" onClick={() => setCallSession({ mode: 'outgoing', peer: activeUser, callType: 'video' })} disabled={Boolean(callSession)} className={headerBtn(false)} title="Start video call">
+                <Icon name="video" className="w-4 h-4" />
+                <span className="hidden sm:inline">Video</span>
+              </button>
+              <button type="button" onClick={() => setShowStarred((s) => !s)} className={headerBtn(showStarred)} title="View your starred messages" aria-pressed={showStarred}>
+                <Icon name="star" className="w-4 h-4" filled={showStarred} />
+                <span className="hidden sm:inline">Starred</span>
+              </button>
             </div>
           ) : null}
+        </header>
 
-          {/* Content Area: Chat or Whiteboard */}
-          <div className="flex-1 flex overflow-hidden bg-slate-950/60 relative">
-            <div
-              className="flex-1 flex flex-col overflow-hidden relative min-w-0"
-              onDragEnter={(e) => {
-                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
-                if (e.dataTransfer?.types?.includes('Files')) {
-                  e.preventDefault();
-                  dragCounterRef.current += 1;
-                  setIsDraggingFile(true);
-                }
-              }}
-              onDragOver={(e) => {
-                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
-                if (e.dataTransfer?.types?.includes('Files')) {
-                  e.preventDefault();
-                }
-              }}
-              onDragLeave={(e) => {
-                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
-                e.preventDefault();
-                dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
-                if (dragCounterRef.current === 0) {
-                  setIsDraggingFile(false);
-                }
-              }}
-              onDrop={(e) => {
-                if (view === 'whiteboard' || (!roomId && !activeUser)) return;
-                e.preventDefault();
-                dragCounterRef.current = 0;
-                setIsDraggingFile(false);
-                const file = e.dataTransfer?.files?.[0];
-                if (file) setDroppedFile(file);
-              }}
-            >
-              {/* Drag-and-Drop File Upload Overlay */}
-              {isDraggingFile && (
-                <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-indigo-400 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center gap-2 pointer-events-none">
-                  <span className="text-4xl">📎</span>
-                  <p className="text-white font-semibold text-base">Drop file to attach</p>
-                  <p className="text-slate-400 text-xs">Images, PDFs, documents up to 10MB</p>
+        <div className="flex-1 flex overflow-hidden relative">
+          <div className="flex-1 flex flex-col overflow-hidden relative min-w-0" {...dragHandlers}>
+            {isDraggingFile && (
+              <div className="absolute inset-3 z-40 rounded-lg border-2 border-dashed border-brand-indigo bg-surface/90 backdrop-blur-md flex flex-col items-center justify-center gap-gutter-sm pointer-events-none animate-surface-enter">
+                <div className="w-12 h-12 rounded-md bg-primary-container text-on-primary-container flex items-center justify-center">
+                  <Icon name="paperclip" className="w-6 h-6" />
                 </div>
-              )}
+                <p className="text-title-md text-on-surface">Drop file to attach</p>
+                <p className="text-body-sm text-on-surface-variant">Images, audio, PDFs and documents up to 10 MB</p>
+              </div>
+            )}
 
-              {/* Search Panel Overlay */}
-              {showSearch && activeRoom && (
-                <SearchPanel
-                  roomId={roomId}
-                  onClose={() => setShowSearch(false)}
-                  onSelectMessage={(msgId) => {
-                    setHighlightedMessageId(msgId);
-                    setTimeout(() => setHighlightedMessageId(null), 3000);
-                  }}
-                />
-              )}
+            {showSearch && activeRoom && (
+              <SearchPanel
+                roomId={roomId}
+                onClose={() => setShowSearch(false)}
+                onSelectMessage={(msgId) => {
+                  setHighlightedMessageId(msgId);
+                  setTimeout(() => setHighlightedMessageId(null), 3000);
+                }}
+              />
+            )}
 
-              {view === 'whiteboard' && activeRoom ? (
-                <Whiteboard
-                  roomId={roomId}
-                  canClear={String(activeRoom.createdBy?._id || activeRoom.createdBy) === String(user?._id)}
+            {view === 'whiteboard' && activeRoom ? (
+              <Whiteboard roomId={roomId} canClear={String(activeRoom.createdBy?._id || activeRoom.createdBy) === String(user?._id)} onlineUsers={onlineUsersInRoom} />
+            ) : (
+              <>
+                {activeRoom && <PinnedMessagesBar pinnedMessages={pinnedMessages} onJumpToMessage={jumpToMessage} onUnpinMessage={handlePinMessage} />}
+                <MessageList
+                  messages={messages}
+                  loading={loadingMsgs}
+                  onEditMessage={handleEditMessage}
+                  onDeleteMessage={handleDeleteMessage}
+                  onReactMessage={handleReactMessage}
+                  onOpenThread={(msg) => setActiveThreadMessage(msg)}
+                  onPinMessage={activeRoom ? handlePinMessage : undefined}
+                  onStarMessage={handleStarMessage}
+                  highlightedMessageId={highlightedMessageId}
+                  hasMore={hasMore}
+                  loadingOlder={loadingOlder}
+                  onLoadOlder={handleLoadOlder}
                 />
-              ) : (
-                <>
-                  {activeRoom && (
-                    <PinnedMessagesBar
-                      pinnedMessages={pinnedMessages}
-                      onJumpToMessage={jumpToMessage}
-                      onUnpinMessage={handlePinMessage}
-                    />
-                  )}
-                  <MessageList
-                    messages={messages}
-                    loading={loadingMsgs}
-                    typingUsers={typingUsers}
-                    onEditMessage={handleEditMessage}
-                    onDeleteMessage={handleDeleteMessage}
-                    onReactMessage={handleReactMessage}
-                    onOpenThread={(msg) => setActiveThreadMessage(msg)}
-                    onPinMessage={activeRoom ? handlePinMessage : undefined}
-                    onStarMessage={handleStarMessage}
-                    highlightedMessageId={highlightedMessageId}
-                    hasMore={hasMore}
-                    loadingOlder={loadingOlder}
-                    onLoadOlder={handleLoadOlder}
-                  />
+                <div className="shrink-0 px-gutter-lg md:px-gutter-xl pb-gutter-lg flex flex-col gap-gutter-xs">
+                  <TypingIndicator users={typingUsers} />
                   {serverNotice && (
-                    <div role="status" className="mx-4 mb-1 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
-                      {serverNotice}
+                    <div role="status" className={`${alert.warning} py-1.5`}>
+                      <Icon name="clock" className="w-4 h-4 text-warning" />
+                      <span>{serverNotice}</span>
                     </div>
                   )}
                   <MessageInput
@@ -951,36 +882,29 @@ export default function ChatPage() {
                     mentionUsers={mentionUsers}
                     externalFile={droppedFile}
                     onClearExternalFile={() => setDroppedFile(null)}
+                    placeholder={activeUser ? `Message @${activeUser.username}…` : undefined}
                   />
-                </>
-              )}
-            </div>
-
-            {/* Slide-out Starred Messages Panel */}
-            {showStarred && (
-              <StarredPanel
-                onClose={() => setShowStarred(false)}
-                onUnstar={handleStarMessage}
-                onJumpToMessage={jumpToMessage}
-                currentRoomId={activeRoom ? roomId : null}
-                currentUser={user}
-              />
-            )}
-
-            {/* Slide-out Thread Panel */}
-            {activeThreadMessage && (
-              <ThreadPanel
-                parentMessage={activeThreadMessage}
-                onClose={() => setActiveThreadMessage(null)}
-                currentUser={user}
-                onSendFailed={showNotice}
-              />
+                </div>
+              </>
             )}
           </div>
+
+          {showStarred && (
+            <StarredPanel
+              onClose={() => setShowStarred(false)}
+              onUnstar={handleStarMessage}
+              onJumpToMessage={jumpToMessage}
+              currentRoomId={activeRoom ? roomId : null}
+              currentUser={user}
+            />
+          )}
+
+          {activeThreadMessage && (
+            <ThreadPanel parentMessage={activeThreadMessage} onClose={() => setActiveThreadMessage(null)} currentUser={user} onSendFailed={showNotice} />
+          )}
         </div>
       </div>
 
-      {/* Room Members & Settings Modal */}
       {roomModalTab && activeRoom && (
         <RoomManageModal
           room={activeRoom}
@@ -1012,13 +936,7 @@ export default function ChatPage() {
           }}
         />
       )}
-      {/* WebRTC 1-on-1 Audio/Video Call Window */}
-      {callSession && (
-        <VideoCallModal
-          callSession={callSession}
-          onClose={() => setCallSession(null)}
-        />
-      )}
+      {callSession && <VideoCallModal callSession={callSession} onClose={() => setCallSession(null)} />}
     </div>
   );
 }

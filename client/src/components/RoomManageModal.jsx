@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import api from '../api/axios';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import Modal from './Modal';
+import { Field, FormError, PasswordField, Spinner } from './AuthLayout';
+import { btn, pill } from '../ui/styles';
 
 export default function RoomManageModal({
   room,
@@ -110,240 +114,120 @@ export default function RoomManageModal({
     }
   };
 
+  const tabBtn = (active) =>
+    `py-gutter-sm text-label-md border-b-2 -mb-px transition-colors duration-state-change cursor-pointer ${
+      active ? 'border-brand-indigo text-on-surface' : 'border-transparent text-on-surface-variant hover:text-on-surface'
+    }`;
+
   return (
-    <div
-      className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-          <div>
-            <h3 className="text-white font-semibold text-base flex items-center gap-2">
-              <span className="text-indigo-400">#</span>
-              <span>{room?.name}</span>
-            </h3>
-            <p className="text-slate-400 text-xs mt-0.5">Room Members & Management</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800"
-          >
-            ✕
-          </button>
-        </div>
+    <Modal title={room?.name} description="Room members & management" icon={room?.isPrivate ? 'lock' : 'hash'} onClose={onClose}>
+      <div className="flex gap-gutter-lg border-b border-outline-variant/60 -mt-gutter-sm" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'members'} onClick={() => setTab('members')} className={tabBtn(tab === 'members')}>
+          Members ({mergedMembers.length})
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'settings'} onClick={() => setTab('settings')} className={tabBtn(tab === 'settings')}>
+          {isCreator ? 'Room settings' : 'Room options'}
+        </button>
+      </div>
 
-        {/* Tabs */}
-        <div className="flex border-b border-slate-800 px-5 gap-4 bg-slate-900/50">
-          <button
-            type="button"
-            onClick={() => setTab('members')}
-            className={`py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              tab === 'members'
-                ? 'border-indigo-500 text-indigo-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Members ({mergedMembers.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            className={`py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              tab === 'settings'
-                ? 'border-indigo-500 text-indigo-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {isCreator ? 'Room Settings' : 'Room Options'}
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-5 max-h-[65vh] overflow-y-auto">
-          {tab === 'members' ? (
-            loadingMembers ? (
-              <div className="py-8 flex justify-center">
-                <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {mergedMembers.map((m) => (
-                  <div
-                    key={m._id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="relative">
-                        <Avatar user={m} size="sm" />
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
-                            m.isOnline ? 'bg-emerald-400' : 'bg-slate-600'
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-200 truncate">
-                          {m.username}{' '}
-                          {m._id === currentUser?._id && (
-                            <span className="text-[10px] text-slate-400">(you)</span>
-                          )}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {m.isOnline ? 'Online now' : 'Offline'}
-                        </p>
-                      </div>
+      <div className="max-h-[55vh] overflow-y-auto -mx-gutter-xs px-gutter-xs" role="tabpanel">
+        {tab === 'members' ? (
+          loadingMembers ? (
+            <div className="py-gutter-xl flex justify-center" aria-busy="true">
+              <span className="w-5 h-5 border-2 border-brand-indigo border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-gutter-xs">
+              {mergedMembers.map((m) => (
+                <li key={m._id} className="flex items-center justify-between gap-gutter-md px-gutter-sm py-gutter-sm rounded hover:bg-surface-high/40">
+                  <div className="flex items-center gap-gutter-md min-w-0">
+                    <Avatar user={m} size="md" online={m.isOnline} />
+                    <div className="min-w-0">
+                      <p className="text-label-lg text-on-surface truncate">
+                        {m.username}
+                        {m._id === currentUser?._id && <span className="text-on-surface-variant font-normal"> (you)</span>}
+                      </p>
+                      <p className={`text-label-md ${m.isOnline ? 'text-online' : 'text-on-surface-variant'}`}>{m.isOnline ? 'Online now' : 'Offline'}</p>
                     </div>
+                  </div>
+                  <span className={m.role === 'Creator' ? 'px-2 py-0.5 rounded-full text-label-sm bg-secondary-container text-on-secondary-container' : pill.neutral}>{m.role}</span>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <div className="flex flex-col gap-gutter-lg">
+            <FormError>{error}</FormError>
 
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                        m.role === 'Creator'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                          : 'bg-slate-700/70 text-slate-300 border border-slate-600/50'
-                      }`}
-                    >
-                      {m.role}
-                    </span>
+            {isCreator && (
+              <form onSubmit={handleSave} className="flex flex-col gap-gutter-md">
+                <Field id="manage-name" label="Room name" type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} required />
+                <Field id="manage-description" label="Description" type="text" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={100} placeholder="What is this room about?" />
+                <label className="flex items-center gap-gutter-sm cursor-pointer text-body-md text-on-surface">
+                  <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="w-4 h-4 rounded-sm accent-[var(--color-brand-indigo)]" />
+                  Password-protected private room
+                </label>
+                {isPrivate && (
+                  <PasswordField
+                    id="manage-password"
+                    label={room?.isPrivate ? 'New password (leave blank to keep current)' : 'Room password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    autoComplete="new-password"
+                  >
+                    <p className="flex items-start gap-1.5 text-body-sm text-on-warning-container">
+                      <Icon name="alert-triangle" className="w-3.5 h-3.5 mt-0.5 text-warning" />
+                      Setting a new password removes every member except you. They must enter the new password to rejoin.
+                    </p>
+                  </PasswordField>
+                )}
+                <button type="submit" disabled={saving} className={`w-full ${btn.primary}`}>
+                  {saving && <Spinner />}
+                  {saving ? 'Saving…' : 'Save changes'}
+                </button>
+              </form>
+            )}
+
+            <div className={`flex flex-col gap-gutter-sm ${isCreator ? 'pt-gutter-lg border-t border-outline-variant/60' : ''}`}>
+              {/* The creator cannot leave (the server refuses); they can delete the room instead. */}
+              {!isCreator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onLeaveRoom) onLeaveRoom();
+                    onClose();
+                  }}
+                  className={`w-full ${btn.secondary} py-2`}
+                >
+                  <Icon name="logout" className="w-4 h-4" />
+                  Leave room
+                </button>
+              )}
+
+              {isCreator &&
+                (!confirmDelete ? (
+                  <button type="button" onClick={() => setConfirmDelete(true)} className={`w-full ${btn.dangerOutline}`}>
+                    <Icon name="trash" className="w-4 h-4" />
+                    Delete room
+                  </button>
+                ) : (
+                  <div className="p-gutter-md rounded-md bg-error-container/80 border border-danger/50 flex flex-col gap-gutter-sm" role="alert">
+                    <p className="text-body-sm text-on-error-container">Delete #{room?.name} and all its messages permanently? This cannot be undone.</p>
+                    <div className="flex gap-gutter-sm justify-end">
+                      <button type="button" onClick={() => setConfirmDelete(false)} className={btn.ghost}>
+                        Cancel
+                      </button>
+                      <button type="button" onClick={handleDelete} disabled={saving} className={`${btn.danger} py-1.5 text-label-md`}>
+                        {saving ? 'Deleting…' : 'Delete permanently'}
+                      </button>
+                    </div>
                   </div>
                 ))}
-              </div>
-            )
-          ) : (
-            <div className="space-y-5">
-              {error && (
-                <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
-                  {error}
-                </div>
-              )}
-
-              {isCreator && (
-                <form onSubmit={handleSave} className="space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Room Name
-                    </label>
-                    <input
-                      type="text"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      maxLength={30}
-                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Description
-                    </label>
-                    <input
-                      type="text"
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      maxLength={100}
-                      placeholder="What is this room about?"
-                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={isPrivate}
-                      onChange={(e) => setIsPrivate(e.target.checked)}
-                      className="rounded border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500"
-                    />
-                    <span className="text-xs font-medium text-slate-300">
-                      Password-protected private room
-                    </span>
-                  </label>
-
-                  {isPrivate && (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        {room?.isPrivate ? 'New Password (leave blank to keep current)' : 'Room Password'}
-                      </label>
-                      <input
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <p className="mt-1 text-[11px] text-amber-300/80">
-                        Setting a new password removes every member except you. They must enter the new password to rejoin.
-                      </p>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
-                  >
-                    {saving ? 'Saving...' : 'Save Changes'}
-                  </button>
-                </form>
-              )}
-
-              {/* Leave & Delete Actions */}
-              <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                {/* The creator cannot leave (the server refuses); they can delete the room instead. */}
-                {!isCreator && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onLeaveRoom) onLeaveRoom();
-                      onClose();
-                    }}
-                    className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-                  >
-                    Leave Room
-                  </button>
-                )}
-
-                {isCreator && (
-                  !confirmDelete ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(true)}
-                      className="w-full py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold border border-red-500/30 transition-colors"
-                    >
-                      Delete Room
-                    </button>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 space-y-2">
-                      <p className="text-xs text-red-300 font-medium">
-                        Delete #{room?.name} and all its messages permanently?
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(false)}
-                          className="flex-1 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-medium"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDelete}
-                          disabled={saving}
-                          className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold"
-                        >
-                          {saving ? 'Deleting...' : 'Confirm Delete'}
-                        </button>
-                      </div>
-                    </div>
-                  )
-                )}
-              </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

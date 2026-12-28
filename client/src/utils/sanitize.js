@@ -2,25 +2,35 @@ import DOMPurify from 'dompurify';
 
 let codeBlockCounter = 0;
 
+const KEYWORDS =
+  'const|let|var|function|return|if|else|for|while|switch|case|break|continue|import|from|export|default|async|await|try|catch|finally|throw|new|class|extends|true|false|null|undefined|def|print|fn|pub|struct|impl|use|mut|match|type|interface|enum|self|this';
+
+// One pass over the escaped code, so a later rule never rewrites HTML that an
+// earlier rule inserted (e.g. the "300" inside class="...-300").
+const TOKEN_RE = new RegExp(
+  [
+    '(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|#(?![0-9]+;)[^\\n]*)', // 1 comment
+    '(&quot;(?:(?!&quot;)[^\\n])*&quot;|&#039;(?:(?!&#039;)[^\\n])*&#039;)', // 2 string
+    '(&(?:#[0-9]+|[a-z]+);)', // 3 other entity: keep as is
+    `\\b(${KEYWORDS})\\b`, // 4 keyword
+    '\\b(\\d+(?:\\.\\d+)?)\\b', // 5 number
+  ].join('|'),
+  'g'
+);
+
 /**
  * Lightweight syntax highlighter for fenced code blocks.
  * Input must already be HTML-escaped.
  */
-function highlightCode(escapedCode) {
-  return escapedCode
-    .replace(
-      /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)/g,
-      '<span class="text-slate-500 italic">$1</span>'
-    )
-    .replace(
-      /(&quot;(?:\\.|[^&])*?&quot;|&#039;(?:\\.|[^&])*?&#039;)/g,
-      '<span class="text-emerald-300">$1</span>'
-    )
-    .replace(
-      /\b(const|let|var|function|return|if|else|for|while|switch|case|break|import|from|export|default|async|await|try|catch|throw|new|class|extends|true|false|null|undefined|def|print)\b/g,
-      '<span class="text-violet-300 font-medium">$1</span>'
-    )
-    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="text-amber-300">$1</span>');
+export function highlightCode(escapedCode) {
+  return escapedCode.replace(TOKEN_RE, (m, comment, str, entity, keyword, num) => {
+    if (comment) return `<span class="wc-tok-comment">${comment}</span>`;
+    if (str) return `<span class="wc-tok-string">${str}</span>`;
+    if (entity) return entity;
+    if (keyword) return `<span class="wc-tok-keyword">${keyword}</span>`;
+    if (num) return `<span class="wc-tok-number">${num}</span>`;
+    return m;
+  });
 }
 
 /**
@@ -54,15 +64,15 @@ export function formatAndSanitizeMessage(content, currentUsername = '') {
     const langLabel = lang ? lang.toLowerCase() : 'code';
 
     const html =
-      `<div class="my-1.5 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950/90 text-left">` +
-      `<div class="flex items-center justify-between px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 text-[11px] text-slate-400">` +
-      `<span class="font-mono uppercase tracking-wider text-slate-400">${langLabel}</span>` +
+      `<div class="wc-codeblock">` +
+      `<div class="wc-codeblock-head">` +
+      `<span class="font-mono">${langLabel}</span>` +
       `<span class="relative inline-flex items-center gap-1.5">` +
-      `<button type="button" data-copy-target="${id}" aria-label="Copy ${langLabel} code" class="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/80 text-[11px] font-medium transition-colors cursor-pointer">Copy</button>` +
-      `<span role="status" class="text-[10px] text-emerald-400 font-medium opacity-0 transition-opacity"></span>` +
+      `<span role="status" class="wc-copy-status"></span>` +
+      `<button type="button" data-copy-target="${id}" aria-label="Copy ${langLabel} code" class="wc-copy">Copy</button>` +
       `</span>` +
       `</div>` +
-      `<pre class="p-3 overflow-x-auto text-xs font-mono leading-relaxed text-slate-200"><code id="${id}">${highlighted}</code></pre>` +
+      `<pre><code id="${id}">${highlighted}</code></pre>` +
       `</div>`;
 
     const token = `@@CODEBLOCK_${codeBlocks.length}@@`;
@@ -72,7 +82,7 @@ export function formatAndSanitizeMessage(content, currentUsername = '') {
 
   // 3. Extract inline code `...`
   text = text.replace(/`([^`\n]+)`/g, (_, code) => {
-    const html = `<code class="px-1.5 py-0.5 mx-0.5 rounded-md bg-slate-950/70 border border-slate-700/60 text-pink-300 font-mono text-[12px]">${code}</code>`;
+    const html = `<code class="wc-inline-code">${code}</code>`;
     const token = `@@INLINECODE_${inlineCodes.length}@@`;
     inlineCodes.push(html);
     return token;
@@ -98,20 +108,20 @@ export function formatAndSanitizeMessage(content, currentUsername = '') {
     if (bqMatch) {
       closeList();
       processedLines.push(
-        `<blockquote class="border-l-2 border-indigo-400/70 pl-3 py-0.5 my-1 text-slate-300 italic bg-slate-950/30 rounded-r-md">${bqMatch[1]}</blockquote>`
+        `<blockquote class="wc-quote">${bqMatch[1]}</blockquote>`
       );
     } else if (ulMatch) {
       if (listType !== 'ul') {
         closeList();
         listType = 'ul';
-        processedLines.push('<ul class="list-disc list-inside space-y-0.5 my-1 text-left">');
+        processedLines.push('<ul class="list-disc pl-5 my-1">');
       }
       processedLines.push(`<li>${ulMatch[1]}</li>`);
     } else if (olMatch) {
       if (listType !== 'ol') {
         closeList();
         listType = 'ol';
-        processedLines.push('<ol class="list-decimal list-inside space-y-0.5 my-1 text-left">');
+        processedLines.push('<ol class="list-decimal pl-5 my-1">');
       }
       processedLines.push(`<li>${olMatch[1]}</li>`);
     } else {
@@ -129,7 +139,7 @@ export function formatAndSanitizeMessage(content, currentUsername = '') {
 
   // 5. Inline formatting: bold, italic, strikethrough
   text = text
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-semibold text-white">$1</strong>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-semibold">$1</strong>')
     .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?]|$)/g, '$1<em class="italic">$2</em>')
     .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?]|$)/g, '$1<em class="italic">$2</em>')
     .replace(/~~([^~\n]+)~~/g, '<del class="line-through opacity-75">$1</del>');
@@ -138,16 +148,14 @@ export function formatAndSanitizeMessage(content, currentUsername = '') {
   const urlRegex = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
   text = text.replace(
     urlRegex,
-    '<a href="$1" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:text-sky-200 underline underline-offset-2 break-all">$1</a>'
+    '<a href="$1" target="_blank" rel="noopener noreferrer" class="wc-link">$1</a>'
   );
 
   // 7. Highlight @username mentions
   const normalizedSelf = currentUsername?.toLowerCase();
   text = text.replace(/(^|[\s(])@([a-zA-Z0-9_.-]{2,32})\b/g, (match, prefix, uname) => {
     const isSelf = normalizedSelf && uname.toLowerCase() === normalizedSelf;
-    const badgeClass = isSelf
-      ? 'inline-block px-1.5 py-0.2 rounded-md bg-amber-500/25 text-amber-200 border border-amber-400/50 font-semibold'
-      : 'inline-block px-1.5 py-0.2 rounded-md bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 font-medium';
+    const badgeClass = isSelf ? 'wc-mention wc-mention-self' : 'wc-mention';
     return `${prefix}<span class="${badgeClass}" data-mention="${uname}">@${uname}</span>`;
   });
 
@@ -218,13 +226,13 @@ export async function handleFormattedMessageClick(event) {
     ok = false;
   }
 
-  const statusEl = button.nextElementSibling;
+  const statusEl = button.closest('.wc-codeblock-head')?.querySelector('.wc-copy-status');
   clearTimeout(copyTimers.get(button));
   let msg = ok ? 'Copied' : 'Copy failed';
   if (msg === lastAnnouncement) msg += '\u00A0';
   lastAnnouncement = msg;
 
-  button.textContent = ok ? 'Copied ✓' : 'Failed';
+  button.textContent = ok ? 'Copied' : 'Failed';
   if (statusEl) {
     statusEl.textContent = msg;
     statusEl.style.opacity = '1';

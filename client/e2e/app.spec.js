@@ -16,9 +16,9 @@ test('Register -> Create/Join Room -> Send Message -> Draw Whiteboard', async ({
   await expect(page).toHaveURL(/\/lobby/);
 
   // 2. Create & Join a Room
-  await page.getByRole('button', { name: /\+ create room|new room/i }).click();
+  await page.getByRole('button', { name: /^create room$/i }).first().click();
   await page.getByPlaceholder(/general, dev-talk/i).fill(roomName);
-  await page.getByRole('button', { name: /^create room$/i }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^create room$/i }).click();
 
   await expect(page).toHaveURL(/\/chat\//);
 
@@ -99,9 +99,9 @@ test('Session survives reload without stored tokens, unread badges work, logout 
     await expect(p).toHaveURL(/\/lobby/);
   };
   const createRoom = async (p, name) => {
-    await p.getByRole('button', { name: /\+ create room|new room/i }).click();
+    await p.getByRole('button', { name: /^create room$/i }).first().click();
     await p.getByPlaceholder(/general, dev-talk/i).fill(name);
-    await p.getByRole('button', { name: /^create room$/i }).click();
+    await p.getByRole('dialog').getByRole('button', { name: /^create room$/i }).click();
     await expect(p).toHaveURL(/\/chat\//);
   };
 
@@ -117,7 +117,7 @@ test('Session survives reload without stored tokens, unread badges work, logout 
   await registerAs(other, `e2e_o_${id}`);
   await other.getByRole('button', { name: new RegExp(roomA) }).click();
   await expect(other).toHaveURL(/\/chat\//);
-  await expect(other.getByText(/\d+ online/)).toBeVisible(); // join_room processed
+  await expect(other.locator('header').getByText(/\d+ online/)).toBeVisible(); // join_room processed
   await other.goto('/lobby');
   await createRoom(other, roomB);
 

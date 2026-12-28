@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Avatar from './Avatar';
+import Icon from './Icon';
 import { getSocket } from '../socket';
 import { loadRtcConfig } from '../utils/rtc';
 
@@ -332,40 +333,36 @@ export default function VideoCallModal({
     return `${m}:${s}`;
   };
 
+  const ctrl = (active, danger) =>
+    `inline-flex items-center justify-center w-10 h-10 rounded-full transition-colors duration-state-change cursor-pointer ${
+      danger
+        ? 'bg-error text-on-error hover:bg-danger'
+        : active
+        ? 'bg-on-surface text-surface'
+        : 'bg-surface-high text-on-surface hover:bg-outline-variant'
+    }`;
+
   // ── Incoming Call Modal ────────────────────────────────────
   if (status === 'incoming') {
     return (
-      <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-3xl p-6 shadow-2xl text-center space-y-5">
-          <div className="flex flex-col items-center gap-3">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-black/60 backdrop-blur-sm">
+        <div role="alertdialog" aria-label={`Incoming call from ${callSession.peer?.username}`} className="w-full max-w-xs rounded-lg bg-surface-container border border-outline-variant/60 shadow-2xl p-gutter-xl text-center flex flex-col gap-gutter-lg animate-surface-enter">
+          <div className="flex flex-col items-center gap-gutter-md">
             <div className="relative">
-              <Avatar user={callSession.peer} size="lg" />
-              <span className="absolute inset-0 rounded-full border-2 border-emerald-400 animate-ping opacity-60" />
+              <Avatar user={callSession.peer} size="xl" />
+              <span className="absolute inset-0 rounded-full border-2 border-online animate-ping opacity-60" />
             </div>
             <div>
-              <h3 className="text-white font-semibold text-lg">
-                @{callSession.peer?.username}
-              </h3>
-              <p className="text-indigo-300 text-xs font-medium mt-0.5">
-                Incoming {callSession.callType === 'video' ? 'Video' : 'Audio'} Call...
-              </p>
+              <h3 className="text-headline-md text-on-surface">@{callSession.peer?.username}</h3>
+              <p className="text-body-sm text-on-surface-variant">Incoming {callSession.callType === 'video' ? 'video' : 'voice'} call…</p>
             </div>
           </div>
-
-          <div className="flex items-center justify-center gap-4 pt-2">
-            <button
-              type="button"
-              onClick={handleDeclineIncoming}
-              className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow-lg shadow-red-600/30 transition-all"
-            >
-              Decline
+          <div className="flex items-center justify-center gap-gutter-md">
+            <button type="button" onClick={handleDeclineIncoming} className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded bg-error text-on-error hover:bg-danger text-label-lg cursor-pointer">
+              <Icon name="phone-off" className="w-4 h-4" /> Decline
             </button>
-            <button
-              type="button"
-              onClick={handleAcceptIncoming}
-              className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/30 transition-all"
-            >
-              Accept
+            <button type="button" onClick={handleAcceptIncoming} className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded bg-emerald-600 text-white hover:bg-online text-label-lg cursor-pointer">
+              <Icon name={callSession.callType === 'video' ? 'video' : 'phone'} className="w-4 h-4" /> Accept
             </button>
           </div>
         </div>
@@ -376,129 +373,64 @@ export default function VideoCallModal({
   // ── Floating Active / Outgoing Call Window ─────────────────
   return (
     <div
-      className={`fixed z-50 bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden flex flex-col transition-all ${
-        isExpanded
-          ? 'inset-4 md:inset-12'
-          : 'bottom-4 right-4 w-80 sm:w-96'
+      role="dialog"
+      aria-label={`Call with ${callSession.peer?.username}`}
+      className={`fixed z-50 rounded-lg bg-surface-container border border-outline-variant/60 shadow-2xl overflow-hidden flex flex-col animate-surface-enter ${
+        isExpanded ? 'inset-gutter-lg md:inset-section' : 'bottom-gutter-lg right-gutter-lg w-80 sm:w-96'
       }`}
     >
-      {/* Header */}
-      <div className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              status === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
-            }`}
-          />
-          <span className="text-xs font-semibold text-white truncate">
-            @{callSession.peer?.username}
-          </span>
-          <span className="text-[11px] text-slate-400 font-mono">
-            {status === 'connected'
-              ? formatDuration(duration)
-              : status === 'ended'
-              ? 'Ended'
-              : 'Calling...'}
+      <div className="h-11 px-gutter-md flex items-center justify-between border-b border-outline-variant/60">
+        <div className="flex items-center gap-gutter-sm min-w-0">
+          <span className={`w-2 h-2 rounded-full ${status === 'connected' ? 'bg-online' : 'bg-warning animate-pulse'}`} aria-hidden="true" />
+          <span className="text-label-lg text-on-surface truncate">@{callSession.peer?.username}</span>
+          <span className="text-mono-sm font-mono text-on-surface-variant tabular-nums">
+            {status === 'connected' ? formatDuration(duration) : status === 'ended' ? 'Ended' : 'Calling…'}
           </span>
         </div>
-
         <button
           type="button"
           onClick={() => setIsExpanded((prev) => !prev)}
-          className="text-slate-400 hover:text-white text-xs px-2 py-1 rounded-md hover:bg-slate-800"
+          className="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-high cursor-pointer"
           title={isExpanded ? 'Minimize' : 'Expand'}
+          aria-label={isExpanded ? 'Minimize call window' : 'Expand call window'}
         >
-          {isExpanded ? '🗗' : '⛶'}
+          <Icon name={isExpanded ? 'arrow-down' : 'external-link'} className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Video / Audio Stage */}
-      <div
-        className={`relative bg-slate-950 flex items-center justify-center ${
-          isExpanded ? 'flex-1' : 'h-52'
-        }`}
-      >
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
-          className={`w-full h-full object-cover ${
-            callSession.callType === 'audio' && !isScreenSharing ? 'hidden' : ''
-          }`}
-        />
-
-        {/* Audio-only / Calling Avatar Placeholder */}
+      <div className={`relative bg-surface-lowest flex items-center justify-center ${isExpanded ? 'flex-1' : 'h-52'}`}>
+        <video ref={remoteVideoRef} autoPlay playsInline className={`w-full h-full object-cover ${callSession.callType === 'audio' && !isScreenSharing ? 'hidden' : ''}`} />
         {(callSession.callType === 'audio' || status !== 'connected') && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/70">
-            <Avatar user={callSession.peer} size="lg" />
-            <p className="text-xs text-slate-300 font-medium">
-              {errorMsg || (status === 'connected' ? 'Voice Connected' : 'Ringing...')}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-gutter-sm bg-surface-lowest/80">
+            <Avatar user={callSession.peer} size="xl" />
+            <p className="text-body-sm text-on-surface-variant" role="status">
+              {errorMsg || (status === 'connected' ? 'Voice connected' : 'Ringing…')}
             </p>
           </div>
         )}
-
-        {/* Local Picture-in-Picture Video */}
         <video
           ref={localVideoRef}
           autoPlay
           muted
           playsInline
-          className={`absolute bottom-2.5 right-2.5 w-24 h-16 rounded-xl object-cover border border-slate-700 shadow-lg bg-slate-900 ${
-            isCameraOff && !isScreenSharing ? 'hidden' : ''
-          }`}
+          className={`absolute bottom-gutter-sm right-gutter-sm w-24 h-16 rounded object-cover border border-outline-variant shadow-lg bg-surface-container ${isCameraOff && !isScreenSharing ? 'hidden' : ''}`}
         />
       </div>
 
-      {/* Controls Bar */}
-      <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-3">
-        <button
-          type="button"
-          onClick={toggleMute}
-          className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
-            isMuted
-              ? 'bg-red-500/20 border-red-500/40 text-red-300'
-              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-          }`}
-          title={isMuted ? 'Unmute' : 'Mute'}
-        >
-          {isMuted ? '🔇 Muted' : '🎤 Mic'}
+      <div className="px-gutter-md py-gutter-md border-t border-outline-variant/60 flex items-center justify-center gap-gutter-md">
+        <button type="button" onClick={toggleMute} className={ctrl(isMuted)} title={isMuted ? 'Unmute' : 'Mute'} aria-pressed={isMuted} aria-label={isMuted ? 'Unmute' : 'Mute'}>
+          <Icon name={isMuted ? 'mic-off' : 'mic'} className="w-[18px] h-[18px]" />
         </button>
-
         {callSession.callType === 'video' && (
-          <button
-            type="button"
-            onClick={toggleCamera}
-            className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
-              isCameraOff
-                ? 'bg-red-500/20 border-red-500/40 text-red-300'
-                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-            }`}
-            title={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-          >
-            {isCameraOff ? '📷 Off' : '📹 Cam'}
+          <button type="button" onClick={toggleCamera} className={ctrl(isCameraOff)} title={isCameraOff ? 'Turn camera on' : 'Turn camera off'} aria-pressed={isCameraOff} aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}>
+            <Icon name={isCameraOff ? 'video-off' : 'video'} className="w-[18px] h-[18px]" />
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={toggleScreenShare}
-          className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
-            isScreenSharing
-              ? 'bg-indigo-600/30 border-indigo-500/50 text-indigo-200'
-              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-          }`}
-          title="Share screen"
-        >
-          🖥️
+        <button type="button" onClick={toggleScreenShare} className={ctrl(isScreenSharing)} title="Share screen" aria-pressed={isScreenSharing} aria-label="Share screen">
+          <Icon name="screen-share" className="w-[18px] h-[18px]" />
         </button>
-
-        <button
-          type="button"
-          onClick={handleEndCall}
-          className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow-md shadow-red-600/30 transition-colors"
-          title="End call"
-        >
-          End
+        <button type="button" onClick={handleEndCall} className={`${ctrl(false, true)} w-12`} title="End call" aria-label="End call">
+          <Icon name="phone-off" className="w-[18px] h-[18px]" />
         </button>
       </div>
     </div>

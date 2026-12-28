@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/axios';
-import Logo from '../components/Logo';
+import AuthLayout, { Field, FormError, PasswordField, Spinner } from '../components/AuthLayout';
+import { btn } from '../ui/styles';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -11,8 +12,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleChange = (e) =>
-    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  const handleChange = (e) => setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,66 +30,45 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950/40 to-slate-900 px-4 select-none">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="text-center mb-8 flex flex-col items-center">
-          <Logo size="lg" />
-          <p className="text-slate-400 mt-2 text-sm">Sign in to your account</p>
-        </div>
-
-        {/* Card */}
-        <div className="bg-slate-800/60 backdrop-blur-xl border border-slate-700/50 rounded-2xl p-8 shadow-2xl">
-          {error && (
-            <div className="mb-4 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-sm">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                Email or Username
-              </label>
-              <input
-                type="text"
-                name="email"
-                value={form.email}
-                onChange={handleChange}
-                required
-                placeholder="you@example.com or Username"
-                className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">Password</label>
-              <input
-                type="password"
-                name="password"
-                value={form.password}
-                onChange={handleChange}
-                required
-                placeholder="••••••••"
-                className="w-full px-4 py-3 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl transition-all duration-200 shadow-lg shadow-indigo-600/25 hover:shadow-indigo-500/40 text-sm"
-            >
-              {loading ? 'Signing in...' : 'Sign In'}
-            </button>
-          </form>
-
-          <p className="text-center text-slate-400 text-sm mt-6">
-            Don't have an account?{' '}
-            <Link to="/register" className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors">
-              Create one
-            </Link>
-          </p>
-        </div>
-      </div>
-    </div>
+    <AuthLayout
+      subtitle="Sign in to your account"
+      footer={
+        <>
+          Don&apos;t have an account?
+          <Link to="/register" className="ml-1 text-label-md text-on-primary-container hover:underline">
+            Create one
+          </Link>
+        </>
+      }
+    >
+      <FormError>{error}</FormError>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-lg">
+        <Field
+          id="login-email"
+          label="Email or username"
+          type="text"
+          name="email"
+          value={form.email}
+          onChange={handleChange}
+          required
+          autoComplete="username"
+          placeholder="you@company.com or username"
+        />
+        <PasswordField
+          id="login-password"
+          label="Password"
+          name="password"
+          value={form.password}
+          onChange={handleChange}
+          required
+          autoComplete="current-password"
+          placeholder="Enter your password"
+        />
+        <button type="submit" disabled={loading} className={`w-full ${btn.primary}`}>
+          {loading && <Spinner />}
+          {loading ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </AuthLayout>
   );
 }

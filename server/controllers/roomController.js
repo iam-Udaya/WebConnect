@@ -17,7 +17,7 @@ const {
   ROOM_PASSWORD_MIN,
 } = require('../utils/validate');
 const { presentMessage, presentMessages, parsePage, loadHistoryPage } = require('../utils/present');
-const { evictFromRoom } = require('../socket/socketHandler');
+const { evictFromRoom, onlineCountFor } = require('../socket/socketHandler');
 const { toggleReaction } = require('../utils/reactions');
 const { softDeleteMessage, deleteRoomMessages } = require('../utils/messages');
 
@@ -71,7 +71,7 @@ const getRooms = async (req, res) => {
     const rooms = await Room.find()
       .populate('createdBy', 'username')
       .sort({ createdAt: -1 });
-    res.json(rooms.map((r) => serializeRoom(r, req.user._id)));
+    res.json(rooms.map((r) => ({ ...serializeRoom(r, req.user._id), onlineCount: onlineCountFor(r._id) })));
   } catch (error) {
     return serverError(res, error);
   }

@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import AudioPlayer from './AudioPlayer';
+import Icon from './Icon';
 import { currentFileUrl, refreshFileUrl } from '../utils/files';
 
 const isImage = (msg) => msg.fileType?.startsWith('image/');
@@ -48,7 +49,11 @@ export default function MessageAttachment({ msg, onPreview, variant = 'full' }) 
 
   if (!url) return null;
   if (failed) {
-    return <p className="text-[11px] text-slate-500 italic">Attachment unavailable</p>;
+    return (
+      <p className="inline-flex items-center gap-1.5 text-body-sm text-on-surface-variant italic">
+        <Icon name="alert-circle" className="w-3.5 h-3.5" /> Attachment unavailable
+      </p>
+    );
   }
 
   if (isAudio(msg)) {
@@ -62,10 +67,11 @@ export default function MessageAttachment({ msg, onPreview, variant = 'full' }) 
         alt={msg.fileName || 'Attached image'}
         onError={handleError}
         onClick={onPreview ? () => onPreview(url) : undefined}
+        loading="lazy"
         className={
           variant === 'compact'
-            ? 'max-h-40 rounded-lg object-cover border border-black/20'
-            : 'max-w-[280px] max-h-[220px] rounded-xl object-cover cursor-pointer hover:opacity-90 transition-opacity border border-black/20'
+            ? 'max-h-40 rounded-md object-cover border border-outline-variant/60'
+            : 'min-w-10 min-h-10 max-w-[320px] max-h-[240px] rounded-md object-cover cursor-zoom-in hover:opacity-90 transition-opacity border border-outline-variant/60 bg-surface-container'
         }
       />
     );
@@ -76,14 +82,16 @@ export default function MessageAttachment({ msg, onPreview, variant = 'full' }) 
       href={url}
       onClick={openDownload}
       rel="noopener noreferrer"
-      className="flex items-center gap-3 p-2.5 bg-slate-900/60 border border-slate-700/60 rounded-xl hover:bg-slate-900 transition-colors"
+      className="group inline-flex items-center gap-gutter-md max-w-sm p-gutter-sm pr-gutter-md rounded-md bg-surface-container border border-outline-variant/60 hover:border-brand-indigo/50 transition-colors duration-state-change"
     >
-      <span className="text-xl">📄</span>
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold text-xs text-white truncate">{msg.fileName || 'Download Attachment'}</p>
-        <span className="text-[10px] text-slate-400">Click to open/download</span>
-      </div>
-      <span className="text-xs text-indigo-400 font-bold">↓</span>
+      <span className="w-9 h-9 rounded bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+        <Icon name="file" className="w-[18px] h-[18px]" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-label-md text-on-surface truncate">{msg.fileName || 'Attachment'}</span>
+        <span className="block text-label-md text-on-surface-variant">Open or download</span>
+      </span>
+      <Icon name="download" className="w-4 h-4 text-on-surface-variant group-hover:text-brand-indigo" />
     </a>
   );
 }

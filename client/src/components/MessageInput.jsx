@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import api from '../api/axios';
 import Avatar from './Avatar';
+import Icon from './Icon';
+import EmojiPickerPopover from './EmojiPickerPopover';
 
 export default function MessageInput({
   onSend,
@@ -10,10 +12,12 @@ export default function MessageInput({
   mentionUsers = [],
   externalFile = null,
   onClearExternalFile,
+  placeholder,
 }) {
   const [message, setMessage] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
 
   // @mention autocomplete state
   const [mentionQuery, setMentionQuery] = useState(null); // { query, startIndex } | null
@@ -290,116 +294,73 @@ export default function MessageInput({
     }
   };
 
+  const insertEmoji = (emoji) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? message.length;
+    const end = el?.selectionEnd ?? message.length;
+    const next = `${message.slice(0, start)}${emoji}${message.slice(end)}`;
+    setMessage(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  };
+
+  const iconBtn =
+    'inline-flex items-center justify-center w-9 h-9 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-high transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0';
+  const canSend = (message.trim() || selectedFile) && !disabled && !uploading;
+
   return (
-    <div className="px-4 py-3 border-t border-slate-700/50 bg-slate-900/60 backdrop-blur-md flex flex-col gap-2">
-      {/* File Attachment Badge Preview */}
+    <div className="flex flex-col gap-gutter-xs">
       {selectedFile && (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-indigo-300 w-max max-w-full">
-          <div className="flex items-center gap-2 truncate">
-            <span>📎</span>
-            <span className="truncate max-w-[200px]">{selectedFile.name}</span>
-            <span className="text-[10px] text-slate-500 font-mono">
-              ({(selectedFile.size / 1024).toFixed(1)} KB)
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={removeSelectedFile}
-            className="ml-3 text-slate-400 hover:text-red-400 text-xs font-bold"
-          >
-            ✕
+        <div className="flex items-center gap-gutter-sm self-start max-w-full px-gutter-md py-1.5 rounded bg-surface-container border border-outline-variant/70 text-body-sm text-on-surface">
+          <Icon name="paperclip" className="w-4 h-4 text-brand-indigo" />
+          <span className="truncate max-w-[220px]">{selectedFile.name}</span>
+          <span className="text-mono-sm font-mono text-on-surface-variant">{(selectedFile.size / 1024).toFixed(1)} KB</span>
+          <button type="button" onClick={removeSelectedFile} className="ml-1 text-on-surface-variant hover:text-danger cursor-pointer" aria-label="Remove attachment">
+            <Icon name="x" className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {isRecording ? (
-        /* Voice Recording Active Bar */
-        <div className="flex items-center justify-between gap-3 bg-red-950/40 border border-red-500/30 rounded-xl px-4 py-2.5">
-          <div className="flex items-center gap-3">
-            <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
-            <span className="text-red-400 text-xs font-semibold">Recording Voice Note...</span>
-            <span className="text-white text-xs font-mono font-bold">{formatRecordingTime(recordSeconds)}</span>
+        <div className="flex items-center justify-between gap-gutter-md rounded-md bg-error-container/80 border border-danger/40 px-gutter-md py-gutter-sm" role="status">
+          <div className="flex items-center gap-gutter-sm text-on-error-container">
+            <span className="w-2.5 h-2.5 rounded-full bg-danger animate-pulse" aria-hidden="true" />
+            <span className="text-label-md">Recording voice note</span>
+            <span className="text-mono-sm font-mono tabular-nums">{formatRecordingTime(recordSeconds)}</span>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={cancelRecording}
-              disabled={uploading}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors"
-            >
+          <div className="flex items-center gap-gutter-sm">
+            <button type="button" onClick={cancelRecording} disabled={uploading} className="px-gutter-md py-1.5 rounded text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-high cursor-pointer">
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={stopAndSendRecording}
-              disabled={uploading}
-              className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-red-600/30 transition-all"
-            >
-              {uploading ? 'Sending...' : 'Send Voice Note'}
+            <button type="button" onClick={stopAndSendRecording} disabled={uploading} className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded text-label-md bg-error text-on-error hover:bg-danger cursor-pointer disabled:opacity-60">
+              <Icon name="send" className="w-3.5 h-3.5" />
+              {uploading ? 'Sending…' : 'Send voice note'}
             </button>
           </div>
         </div>
       ) : (
-        /* Regular Message Form */
-        <form onSubmit={handleSubmit} className="flex items-end gap-2">
-          {/* Hidden File Input */}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileSelect}
-            className="hidden"
-            disabled={disabled || uploading}
-          />
+        <form
+          onSubmit={handleSubmit}
+          className={`relative flex items-end gap-gutter-xs p-gutter-xs pl-gutter-sm rounded-md bg-surface-container/80 border transition-colors duration-state-change ${
+            disabled ? 'border-outline-variant/40 opacity-70' : 'border-outline-variant/70 focus-within:border-brand-indigo/70 focus-within:ring-2 focus-within:ring-brand-indigo/20'
+          }`}
+        >
+          <input type="file" ref={fileInputRef} onChange={handleFileSelect} className="hidden" disabled={disabled || uploading} />
 
-          {/* Attachment Button */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={disabled || uploading}
-            className="w-11 h-11 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 rounded-xl transition-all flex items-center justify-center flex-shrink-0 border border-slate-700/80"
-            title="Attach file or image"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"
-              />
-            </svg>
+          <button type="button" onClick={() => fileInputRef.current?.click()} disabled={disabled || uploading} className={iconBtn} title="Attach file or image" aria-label="Attach file or image">
+            <Icon name="paperclip" className="w-[18px] h-[18px]" />
           </button>
 
-          {/* Voice Record Button */}
-          <button
-            type="button"
-            onClick={startRecording}
-            disabled={disabled || uploading}
-            className="w-11 h-11 bg-slate-800 hover:bg-slate-700 hover:text-red-400 disabled:opacity-40 text-slate-300 rounded-xl transition-all flex items-center justify-center flex-shrink-0 border border-slate-700/80"
-            title="Record voice message"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"
-              />
-            </svg>
-          </button>
-
-          {/* Message Input */}
-          <div className="flex-1 relative">
-            {/* @mention Autocomplete Popover */}
+          <div className="flex-1 relative min-w-0">
             {mentionQuery && filteredMentions.length > 0 && (
               <div
                 role="listbox"
                 aria-label="Mention a user"
-                className="absolute bottom-full mb-2 left-0 w-64 max-w-full bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl shadow-2xl overflow-hidden z-30 py-1"
+                className="absolute bottom-full mb-gutter-sm left-0 w-64 max-w-full rounded-md bg-surface-container border border-outline-variant/60 shadow-2xl overflow-hidden z-30 py-1 animate-surface-enter"
               >
-                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-800">
-                  Mention Member
-                </div>
+                <div className="px-gutter-md py-1 text-label-sm uppercase tracking-wider text-on-surface-variant border-b border-outline-variant/60">Mention member</div>
                 {filteredMentions.map((u, idx) => (
                   <button
                     key={u._id || u.username}
@@ -410,17 +371,12 @@ export default function MessageInput({
                       e.preventDefault();
                       insertMention(u.username);
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors ${
-                      idx === mentionIndex
-                        ? 'bg-indigo-600/30 text-white'
-                        : 'text-slate-300 hover:bg-slate-800/80'
+                    className={`w-full flex items-center gap-gutter-sm px-gutter-md py-1.5 text-left text-body-sm transition-colors cursor-pointer ${
+                      idx === mentionIndex ? 'bg-primary-container text-on-primary-container' : 'text-on-surface hover:bg-surface-high'
                     }`}
                   >
-                    <Avatar user={u} size="xs" />
+                    <Avatar user={u} size="sm" online={u.isOnline ? true : undefined} />
                     <span className="font-medium truncate flex-1">@{u.username}</span>
-                    {u.isOnline && (
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0" title="Online in room" />
-                    )}
                   </button>
                 ))}
               </div>
@@ -434,40 +390,42 @@ export default function MessageInput({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               disabled={disabled || uploading}
-              placeholder={disabled ? 'Select a room to start chatting...' : 'Type a message... (@ to mention, Enter to send)'}
+              placeholder={disabled ? 'Select a room to start chatting…' : placeholder || 'Type a message…'}
+              aria-label="Message"
               maxLength={1000}
-              className="w-full px-4 py-3 bg-slate-800/80 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-              style={{ minHeight: '46px', maxHeight: '120px' }}
+              className="block w-full px-gutter-xs py-2 bg-transparent text-body-md text-on-surface placeholder:text-on-surface-variant resize-none focus:outline-none disabled:cursor-not-allowed"
+              style={{ minHeight: '36px', maxHeight: '160px' }}
               onInput={(e) => {
                 e.target.style.height = 'auto';
-                e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
+                e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px';
               }}
             />
-            {message.length > 800 && (
-              <span className="absolute bottom-2 right-3 text-xs text-slate-500 font-mono">
-                {message.length}/1000
-              </span>
-            )}
           </div>
 
-          {/* Submit Button */}
+          {message.length > 800 && (
+            <span className={`self-center text-mono-sm font-mono tabular-nums ${message.length >= 1000 ? 'text-danger' : 'text-on-surface-variant'}`} aria-live="polite">
+              {message.length}/1000
+            </span>
+          )}
+
+          <div className="relative">
+            <button type="button" onClick={() => setShowEmoji((v) => !v)} disabled={disabled || uploading} className={iconBtn} title="Insert emoji" aria-label="Insert emoji" aria-expanded={showEmoji}>
+              <Icon name="smile" className="w-[18px] h-[18px]" />
+            </button>
+            {showEmoji && <EmojiPickerPopover openUp alignRight onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
+          </div>
+
+          <button type="button" onClick={startRecording} disabled={disabled || uploading} className={iconBtn} title="Record voice message" aria-label="Record voice message">
+            <Icon name="mic" className="w-[18px] h-[18px]" />
+          </button>
+
           <button
             type="submit"
-            disabled={(!message.trim() && !selectedFile) || disabled || uploading}
-            className="w-11 h-11 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-lg shadow-indigo-600/30 hover:shadow-indigo-500/50"
+            disabled={!canSend}
+            className="inline-flex items-center justify-center w-11 h-9 rounded bg-primary text-on-primary hover:bg-brand-indigo disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-state-change cursor-pointer shrink-0"
+            aria-label="Send message"
           >
-            {uploading ? (
-              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            ) : (
-              <svg
-                className="w-5 h-5 transform rotate-45 -translate-x-0.5 translate-y-0.5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-              </svg>
-            )}
+            {uploading ? <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" /> : <Icon name="send" className="w-[18px] h-[18px]" />}
           </button>
         </form>
       )}

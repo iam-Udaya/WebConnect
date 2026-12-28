@@ -24,6 +24,7 @@ describe('Navbar', () => {
     expect(screen.getByText(/# general/i)).toBeInTheDocument();
     expect(screen.getByText('alice')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: /change theme/i }));
     const lightBtn = screen.getByTitle('Theme: Light');
     fireEvent.click(lightBtn);
     expect(document.documentElement.dataset.theme).toBe('light');

@@ -1,12 +1,15 @@
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import Navbar from '../components/Navbar';
 import Avatar from '../components/Avatar';
+import Icon from '../components/Icon';
+import ThemeMenu from '../components/ThemeMenu';
+import { Field, Spinner } from '../components/AuthLayout';
+import { btn, card, alert } from '../ui/styles';
 import api from '../api/axios';
 
 export default function ProfilePage() {
-  const { user, updateUser, logoutEverywhere } = useAuth();
+  const { user, updateUser, logoutEverywhere, logout } = useAuth();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState(user?.username || '');
@@ -23,13 +26,13 @@ export default function ProfilePage() {
 
     // Validate: only images
     if (!file.type.startsWith('image/')) {
-      setMessage({ type: 'error', text: 'Please select an image file' });
+      setMessage({ type: 'error', text: 'Please choose a PNG, JPG, GIF or WebP image' });
       return;
     }
 
-    // Validate: max 5MB
-    if (file.size > 5 * 1024 * 1024) {
-      setMessage({ type: 'error', text: 'Image must be smaller than 5MB' });
+    // Same limit as the server (2 MB), so the user is told before uploading.
+    if (file.size > 2 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Image must be 2 MB or smaller' });
       return;
     }
 
@@ -41,7 +44,7 @@ export default function ProfilePage() {
       formData.append('avatar', file);
       const { data } = await api.post('/auth/avatar', formData);
       setAvatarPreview(data.avatarUrl);
-      setMessage({ type: 'success', text: 'Avatar uploaded! Click Save to apply.' });
+      setMessage({ type: 'success', text: 'Avatar uploaded. Save changes to apply it.' });
     } catch (err) {
       setMessage({ type: 'error', text: err.response?.data?.message || 'Upload failed' });
     } finally {
@@ -61,7 +64,7 @@ export default function ProfilePage() {
       });
 
       updateUser(data);
-      setMessage({ type: 'success', text: 'Profile updated successfully!' });
+      setMessage({ type: 'success', text: 'Profile updated' });
     } catch (err) {
       setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to save profile' });
     } finally {
@@ -69,125 +72,100 @@ export default function ProfilePage() {
     }
   };
 
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
   return (
-    <div className="h-screen flex flex-col bg-slate-950 overflow-hidden select-none">
-      <Navbar />
+    <div className="min-h-screen flex flex-col bg-surface">
+      <header className="h-14 sticky top-0 z-40 grid grid-cols-3 items-center px-gutter-lg md:px-gutter-xl bg-surface-container/80 backdrop-blur-md border-b border-outline-variant/60">
+        <button type="button" onClick={() => navigate('/lobby')} className="justify-self-start inline-flex items-center gap-1.5 text-label-md text-on-surface-variant hover:text-on-surface cursor-pointer">
+          <Icon name="arrow-left" className="w-4 h-4" />
+          Back to lobby
+        </button>
+        <h1 className="justify-self-center text-title-md text-on-surface whitespace-nowrap">Profile settings</h1>
+        <div className="justify-self-end flex items-center gap-gutter-xs">
+          <ThemeMenu compact />
+          <button type="button" onClick={handleLogout} className="text-label-md text-on-surface-variant hover:text-on-surface px-gutter-sm py-1 rounded hover:bg-surface-container cursor-pointer">
+            Logout
+          </button>
+        </div>
+      </header>
 
-      <div className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl">
-            {/* Header */}
-            <div className="flex items-center justify-between mb-8">
-              <h1 className="text-2xl font-bold text-white">Edit Profile</h1>
-              <button
-                onClick={() => navigate(-1)}
-                className="text-slate-400 hover:text-white text-sm flex items-center gap-1 hover:bg-slate-800 px-3 py-1.5 rounded-lg transition-colors"
-              >
-                ← Back
-              </button>
+      <main className="flex-1 flex items-center justify-center p-gutter-lg py-section">
+        <section className={`w-full max-w-lg p-gutter-xl ${card} flex flex-col gap-gutter-lg animate-surface-enter`}>
+          <div className="flex flex-col items-center gap-gutter-md text-center">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="relative group rounded-full cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-indigo"
+              aria-label="Change avatar"
+            >
+              <Avatar user={{ username, avatar: avatarPreview }} size="xl" />
+              <span className="absolute inset-0 rounded-full bg-black/55 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1 text-white text-label-md">
+                {uploading ? (
+                  <Spinner className="h-5 w-5" />
+                ) : (
+                  <>
+                    <Icon name="camera" className="w-5 h-5" />
+                    Change
+                  </>
+                )}
+              </span>
+            </button>
+            <input type="file" ref={fileInputRef} onChange={handleAvatarSelect} accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" />
+            <p className="text-body-sm text-on-surface-variant">Click avatar to change • PNG, JPG, GIF or WebP, max 2 MB</p>
+          </div>
+
+          {message.text && (
+            <div role={message.type === 'error' ? 'alert' : 'status'} className={message.type === 'error' ? alert.error : alert.success}>
+              <Icon name={message.type === 'error' ? 'alert-circle' : 'check-circle'} className={`w-[18px] h-[18px] ${message.type === 'error' ? 'text-danger' : 'text-online'}`} />
+              <span>{message.text}</span>
             </div>
+          )}
 
-            {/* Status Message */}
-            {message.text && (
-              <div
-                className={`mb-6 px-4 py-2.5 rounded-xl text-xs font-medium ${
-                  message.type === 'error'
-                    ? 'bg-red-500/10 border border-red-500/30 text-red-400'
-                    : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
-                }`}
-              >
-                {message.text}
-              </div>
-            )}
+          <form onSubmit={handleSave} className="flex flex-col gap-gutter-lg">
+            <Field
+              id="profile-username"
+              label="Username"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              minLength={3}
+              maxLength={32}
+              pattern="[a-zA-Z0-9_.\-]{3,32}"
+              title="3-32 characters: letters, numbers, dot, dash or underscore"
+              required
+              autoComplete="username"
+              hint="3–32 characters: letters, numbers, dot, dash or underscore"
+            />
+            <Field id="profile-email" label="Email" type="email" value={user?.email || ''} disabled readOnly hint="Email cannot be changed" />
+            <button type="submit" disabled={saving || uploading} className={`w-full ${btn.primary}`}>
+              {saving && <Spinner />}
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+          </form>
 
-            <form onSubmit={handleSave} className="space-y-6">
-              {/* Avatar Section */}
-              <div className="flex flex-col items-center gap-4">
-                <div className="relative group">
-                  <Avatar
-                    user={{ username, avatar: avatarPreview }}
-                    size="lg"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
-                    className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-medium cursor-pointer"
-                  >
-                    {uploading ? (
-                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      '📷 Change'
-                    )}
-                  </button>
-                </div>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleAvatarSelect}
-                  accept="image/png,image/jpeg,image/gif,image/webp"
-                  className="hidden"
-                />
-                <p className="text-slate-500 text-xs">Click avatar to change • PNG, JPG, GIF or WebP, max 2MB</p>
-              </div>
-
-              {/* Username */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  minLength={3}
-                  maxLength={32}
-                  pattern="[a-zA-Z0-9_.\-]{3,32}"
-                  title="3-32 characters: letters, numbers, dot, dash or underscore"
-                  required
-                  className="w-full px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                />
-              </div>
-
-              {/* Email (read-only) */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Email</label>
-                <input
-                  type="email"
-                  value={user?.email || ''}
-                  disabled
-                  className="w-full px-4 py-2.5 bg-slate-800/50 border border-slate-700/50 rounded-xl text-slate-500 text-sm cursor-not-allowed"
-                />
-                <p className="text-slate-600 text-[10px] mt-1">Email cannot be changed</p>
-              </div>
-
-              {/* Save Button */}
-              <button
-                type="submit"
-                disabled={saving || uploading}
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-sm shadow-lg shadow-indigo-600/30"
-              >
-                {saving ? 'Saving...' : 'Save Changes'}
-              </button>
-            </form>
-
-            {/* Sessions */}
-            <div className="mt-6 pt-5 border-t border-slate-700/50">
-              <p className="text-xs text-slate-400 mb-2">
-                Lost a device or signed in somewhere you shouldn&apos;t have? This signs out every browser and device.
-              </p>
+          <div className="pt-gutter-lg border-t border-outline-variant/60 flex flex-col gap-gutter-sm">
+            <h2 className="text-title-md text-on-surface">Sessions</h2>
+            <p className="text-body-sm text-on-surface-variant">Lost a device or signed in somewhere you shouldn&apos;t have? This signs out every browser and device.</p>
+            <div>
               <button
                 type="button"
                 onClick={async () => {
                   await logoutEverywhere();
                   navigate('/login');
                 }}
-                className="w-full py-2.5 border border-red-500/40 text-red-300 hover:bg-red-500/10 rounded-xl text-sm font-medium transition-colors"
+                className={btn.dangerOutline}
               >
                 Sign out of all devices
               </button>
             </div>
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 }

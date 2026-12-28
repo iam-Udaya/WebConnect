@@ -58,3 +58,6 @@ desktop.ini
 # User uploads are runtime data, never source (keep the folder itself).
 server/uploads/*
 !server/uploads/.gitkeep
+
+# Design references (local only)
+design/
